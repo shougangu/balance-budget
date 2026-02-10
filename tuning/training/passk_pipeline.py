@@ -18,112 +18,154 @@ from tuning.training.config_training import DatasetConfig, SFTRunConfig
 from tuning.config import MODELS_DIR
 from tuning.training.sft_training import train_model_sft
 from tuning.training.dpo_training import train_model_dpo
-import torch
-
 import subprocess
 import importlib
+import torch
+import json
+import wandb
+import gc
 
-MODEL = "llama3-8B"
-total_train_size = 8192  # 29980
-perplexity_thresholds = [7.0,6.0, 5.75, 5.5, 5.25, 5.0, 4.75, 4.5, 4.25,4.0, 3.9, 3.8, 3.7, 3.6,3.55,3.5,3.45,3.4,3.35,3.3, 3.25, 3.2, 3.15, 3.1]
-perplexity_thresholds = [7.0, 6.0]
 
-dataset_config = DatasetConfig(
-    dataset = "tuluif",
-    dataset_type = "sft",
-    train_size = total_train_size, # 29980
-)
+if __name__ == '__main__':
+    MODEL = "llama3-1B"
+    total_train_size = 10000  # 29980
 
-run_config = SFTRunConfig(
-    dataset_config = dataset_config,
-    model_name_hf = HF_MODEL_MAP[MODEL],  # Use HuggingFace model name, not local path
-    model_name = MODEL,  # Base model name for output directory construction
-    do_training=True,
-    do_inference=False,
-    do_evaluation=False,
-)
-passk_config = PassAtKConfig( # this is just to dynamically view the pass@1 of ifeval
-    target_pass_at_k=[0.1, 0.2, 0.3,0.4,0.5,0.6],
-    k_values=[1],
-    n_samples=1,
-    num_prompts=100,
-    temperature=0.7,
-    strict=True,
-    enabled=True,
-)
-
-lora_config = LoraConfig()
-model_load_config = ModelLoadConfig()
-model_load_config.max_seq_length = 4096
-training_args = TrainingArgumentsConfig()
-
-model, tokenizer, trainer, callbacks = train_model_sft(
-    run_config = run_config,
-    lora_config = lora_config,
-    model_load_config = model_load_config,
-    training_args = training_args,
-    passk_config = passk_config
-)
-
-ppl_callback = callbacks[-1]
-metadata_file = ppl_callback.metadata_path
-checkpoints = []
-with open(metadata_file, "r") as f:
-    for line in f:
-        checkpoints.append(json.loads(line))
-print(checkpoints)
-
-del model, tokenizer, trainer
-torch.cuda.empty_cache()
-
-for checkpoint in checkpoints:
-    model_name = Path(checkpoint["checkpoint_path"]).name
-    data = total_train_size - checkpoint["data_points_seen"] 
-    model_load_config = ModelLoadConfig()
-    training_args = DPOTrainingConfig()
-    training_args.eval_steps = 25
     dataset_config = DatasetConfig(
         dataset = "tuluif",
-        dataset_type = "pt",
-        train_size = data,
+        dataset_type = "sft",
+        train_size = total_train_size, # 29980
     )
-    sft_run_config = SFTRunConfig(
-        dataset_config = DatasetConfig(
-            dataset = "tuluif",
-            dataset_type = "sft",
-            train_size = checkpoint["data_points_seen"],
-            dynamic_path = model_name
-        ),
-        model_name = MODEL,
-        model_name_hf = HF_MODEL_MAP[MODEL], 
-        task_name = "ifeval"
-    )
-    run_config = PTRunConfig(
+
+    run_config = SFTRunConfig(
         dataset_config = dataset_config,
-        # model_name_hf = HF_MODEL_MAP[MODEL],  
-        model_name = MODEL,  
-        sft_run_config = sft_run_config,
-        task_name = "ifeval",
-        pft_method = "dpo",
-        do_training = True
+        model_name_hf = HF_MODEL_MAP[MODEL],  # Use HuggingFace model name, not local path
+        model_name = MODEL,  # Base model name for output directory construction
+        do_training=True,
+        do_inference=False,
+        do_evaluation=False,
     )
+
+    lora_config = LoraConfig()
+    # lora_config.use_gradient_checkpointing = True  # Reduce activation memory
+
+    model_load_config = ModelLoadConfig()
+    model_load_config.max_seq_length = 4096
+
+    training_args = TrainingArgumentsConfig()
+    training_args.eval_steps = 64
+    training_args.per_device_train_batch_size = 16
+    training_args.gradient_accumulation_steps = 1
+
     passk_config = PassAtKConfig( # this is just to dynamically view the pass@1 of ifeval
-        target_pass_at_k=[1.2],
-        k_values=[1],
-        n_samples=1,
-        num_prompts=50,
+        target_pass_at_k=[0.1, 0.15, 0.2,0.25,0.3, 0.9],
+        k_values=[4],
+        n_samples=8,
+        num_prompts=541,
         temperature=0.7,
         strict=True,
         enabled=True,
-    )
-    train_model_dpo(
-        run_config = run_config,
-        lora_config = lora_config,
-        model_load_config = model_load_config,
-        training_args = training_args,
-        passk_config = passk_config,
-        perplexity_thresholds= [0.1] # dummy value to periodically check perplexities too
+        vllm_gpu_memory_utilization=0.75
     )
 
+    
 
+    run = wandb.init(
+        name=run_config.run_name, 
+        project="tuning", 
+        # reinit=True,
+        # Optional: Pass config here so it's logged even if training crashes early
+        config=run_config.__dict__ if hasattr(run_config, "__dict__") else {} 
+    )
+
+    with run:
+        model, tokenizer, trainer, callbacks = train_model_sft(
+            run_config = run_config,
+            lora_config = lora_config,
+            model_load_config = model_load_config,
+            training_args = training_args,
+            passk_config = passk_config
+        )   
+
+    ppl_callback = callbacks[-1]
+    metadata_file = ppl_callback.metadata_path
+    checkpoints = []
+    with open(metadata_file, "r") as f:
+        for line in f:
+            checkpoints.append(json.loads(line))
+    print(checkpoints)
+
+    del model, tokenizer, trainer, callbacks # this deletes the references to such objects
+    gc.collect() # then we force the GC
+    torch.cuda.empty_cache() # and we release the GPU CUDA cache
+    print(subprocess.check_output("nvidia-smi").decode()) # check GPU memory after cleanup
+
+    for checkpoint in checkpoints:    
+        model_name = Path(checkpoint["checkpoint_path"]).name
+        data = total_train_size - checkpoint["data_points_seen"] 
+        model_load_config = ModelLoadConfig()
+        training_args = DPOTrainingConfig()
+        # training_args.eval_strategy = "epoch"  # Evaluates at end of each epoch
+        # training_args.load_best_model_at_end = False  # Keep latest model
+        # training_args.report_to = []  # Disable all logging integrations including W&B
+
+        # Memory-optimized for H100: DPO needs 2 models (train + ref) simultaneously
+        # With batch_size=4, total memory: ~40GB (models) + ~15GB (activations) = ~55GB ✓
+        training_args.per_device_train_batch_size = 4  # Reduced from 16
+        training_args.gradient_accumulation_steps = 4  # Maintain effective batch of 16
+        training_args.eval_steps = 8
+        dataset_config = DatasetConfig(
+            dataset = "tuluif",
+            dataset_type = "pt",
+            train_size = data,
+        )
+        sft_run_config = SFTRunConfig(
+            dataset_config = DatasetConfig(
+                dataset = "tuluif",
+                dataset_type = "sft",
+                train_size = checkpoint["data_points_seen"],
+                dynamic_path = model_name
+            ),
+            model_name = MODEL,
+            model_name_hf = HF_MODEL_MAP[MODEL], 
+            task_name = "ifeval"
+        )
+        run_config = PTRunConfig(
+            dataset_config = dataset_config,
+            model_name_hf = HF_MODEL_MAP[MODEL],  
+            model_name = MODEL,  
+            sft_run_config = sft_run_config,
+            task_name = "ifeval",
+            pft_method = "dpo",
+            do_training = True
+        )
+        passk_config = PassAtKConfig( # this is just to dynamically view the pass@1 of ifeval
+            target_pass_at_k=[1.2],
+            k_values=[1],
+            n_samples=1,
+            num_prompts=541,
+            temperature=0.5,
+            strict=True,
+            enabled=True,
+        )
+        
+        model, tokenizer, trainer = train_model_dpo(
+            run_config = run_config,
+            lora_config = lora_config,
+            model_load_config = model_load_config,
+            training_args = training_args,
+            passk_config = passk_config,
+            vllm_gpu_memory_utilization=0.6,
+            # perplexity_thresholds= [0.1] # dummy value to periodically check perplexities too
+        )
+        
+        # Clean up W&B after training
+        try:
+            wandb.finish()
+        except Exception:
+            pass
+        
+        del model, tokenizer, trainer
+        gc.collect()
+        torch.cuda.empty_cache()
+        print(subprocess.check_output("nvidia-smi").decode()) # check GPU memory after cleanup
 
