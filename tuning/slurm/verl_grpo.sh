@@ -4,7 +4,9 @@
 #SBATCH --job-name=verl_grpo
 #SBATCH --gres=gpu:h100:4
 #SBATCH -c 16
-#SBATCH --mem=256GB
+# Host memory carries the CPU-offloaded actor params and optimizer plus four
+# vLLM servers and ray's object store; 256GB was OOM-killed at step 5.
+#SBATCH --mem=768GB
 #SBATCH --time=1-00:00:00
 #SBATCH --output=%j_verl_grpo.out
 
