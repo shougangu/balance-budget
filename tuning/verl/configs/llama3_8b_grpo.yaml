@@ -2,8 +2,8 @@
 # ABOUTME: Qwen3-8B recipe at a 16k response cap, matching the 16k SFT length of its lineage.
 
 data:
-  train_files: tuning/data/datasets/verl/rlvr-dapo.train.parquet
-  val_files: tuning/data/datasets/verl/rlvr-dapo.test.parquet
+  train_files: tuning/data/datasets/verl/rlvr-skywork.train.parquet
+  val_files: tuning/data/datasets/verl/rlvr-skywork.test.parquet
   train_batch_size: 64
   max_prompt_length: 2048
   max_response_length: 16384
