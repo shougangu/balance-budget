@@ -220,3 +220,30 @@ def test_campaign_configs_penalize_overlong_responses():
         assert buffer["enable"] is True, name
         assert 0 < buffer["len"] < config["data"]["max_response_length"], name
         assert reward["reward_kwargs"]["max_resp_len"] == config["data"]["max_response_length"], name
+
+
+def test_build_config_carries_vllm_engine_kwargs_but_still_rejects_typos(tmp_path):
+    """engine_kwargs.vllm is verl's declared passthrough to the vLLM engine, so
+    keys under it must survive the merge; unknown keys elsewhere must not."""
+    import pytest
+    pytest.importorskip("verl")
+    from omegaconf.errors import ConfigKeyError
+
+    from tuning.verl.run_verl_grpo import build_config, parse_args
+
+    def _args(config_path):
+        return parse_args([
+            "--metadata-file", "m.json", "--claim-checkpoint", "/ckpt/a",
+            "--budget-minutes", "16", "--bank-at", "8",
+            "--config", str(config_path),
+            "--wandb-project", "utilities", "--local-ckpt-root", str(tmp_path),
+        ])
+
+    row = {"checkpoint_path": "/ckpt/a", "total_minutes": 4.0}
+    config = build_config(_args("tuning/verl/configs/llama3_8b_grpo.yaml"), row)
+    assert config.actor_rollout_ref.rollout.engine_kwargs.vllm.attention_backend == "TRITON_ATTN"
+
+    typo = tmp_path / "typo.yaml"
+    typo.write_text("actor_rollout_ref:\n  rollout:\n    attention_backendd: TRITON_ATTN\n")
+    with pytest.raises(ConfigKeyError):
+        build_config(_args(typo), row)

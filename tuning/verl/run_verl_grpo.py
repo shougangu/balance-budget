@@ -50,9 +50,11 @@ def build_config(args, row):
     with initialize_config_dir(config_dir=config_dir, version_base=None):
         config = compose(config_name="ppo_trainer")
     # reward.reward_kwargs (the DAPO manager's overlong buffer) is read with
-    # .get() and is absent from verl's reward schema, so only that node opens
-    # for the merge; a misspelled key anywhere else still fails loudly.
-    with open_dict(config.reward):
+    # .get() and is absent from verl's reward schema, and engine_kwargs is
+    # verl's declared passthrough of arbitrary keys to the vLLM engine, so only
+    # those nodes open for the merge; a misspelled key anywhere else still
+    # fails loudly.
+    with open_dict(config.reward), open_dict(config.actor_rollout_ref.rollout.engine_kwargs):
         config = OmegaConf.merge(config, OmegaConf.load(args.config))
 
     sft_minutes = float(row.get("total_minutes") or 0.0)
