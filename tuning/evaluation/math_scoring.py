@@ -6,6 +6,12 @@ from tuning.evaluation.math500_scoring import DEFAULT_TIMEOUT_SECONDS
 from tuning.evaluation.math500_scoring import is_correct as math_verify_is_correct
 
 
+def is_correct_untimed(response: str, reference: str) -> bool:
+    """is_correct without its signal-based deadline, for graders that bound time
+    externally (a signal cannot be armed outside the main thread)."""
+    return is_correct(response, reference, timeout_seconds=None)
+
+
 def is_correct(response: str, reference: str,
                timeout_seconds: int | None = DEFAULT_TIMEOUT_SECONDS) -> bool:
     """Return True if either extraction path matches the reference.
