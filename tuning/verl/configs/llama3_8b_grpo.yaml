@@ -42,6 +42,12 @@ actor_rollout_ref:
     # Forward-only log-prob recompute can pack twice the training token budget.
     log_prob_max_token_len_per_gpu: 36864
     temperature: 1.0
+    # The Alliance vLLM build's default FLASH_ATTN backend serialises decode per
+    # request (~2 ms per running sequence per step, 465 tok/s at 128 sequences);
+    # TRITON_ATTN decodes the same batch at ~11,000 tok/s on an H100.
+    engine_kwargs:
+      vllm:
+        attention_backend: TRITON_ATTN
 
 algorithm:
   adv_estimator: grpo
