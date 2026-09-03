@@ -13,7 +13,10 @@ cd "$SLURM_SUBMIT_DIR"
 export PYTHONUNBUFFERED=1
 export PYTHONPATH="${SLURM_SUBMIT_DIR}:${PYTHONPATH:-}"
 export VLLM_CACHE_ROOT="${SLURM_TMPDIR:-/tmp}/vllm-cache-${SLURM_JOB_ID}"
-export RAY_TMPDIR="${SLURM_TMPDIR:-/tmp}/ray-${SLURM_JOB_ID}"
+# ray keeps its unix sockets under RAY_TMPDIR and AF_UNIX paths cap at 107 bytes;
+# the per-job SLURM_TMPDIR on cluster C and cluster B is already too long for them.
+export RAY_TMPDIR="/tmp/ray-${SLURM_JOB_ID}"
+trap 'rm -rf "$RAY_TMPDIR"' EXIT
 # Slurm exports the AMD device list next to CUDA_VISIBLE_DEVICES; ray refuses
 # to start GPU workers when both are set.
 unset ROCR_VISIBLE_DEVICES
