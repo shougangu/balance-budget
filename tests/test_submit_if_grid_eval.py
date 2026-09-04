@@ -46,3 +46,22 @@ def test_each_cell_writes_its_own_json():
     out = dict(sub.cell_outputs())
     assert len(set(out.values())) == 15
     assert out[(16, 50)].endswith("if_grid_n48/16h_50.json")
+
+
+def test_zero_sft_cells_ask_for_a_longer_wall():
+    # The 0% policy does not terminate: ~5h30m against ~1h15m everywhere else.
+    assert sub.cell_walltime(4, 0) == sub.LONG_CELL_WALLTIME
+    assert sub.cell_walltime(64, 0) == sub.LONG_CELL_WALLTIME
+
+
+def test_other_cells_take_the_default_wall_so_they_fit_the_short_tier():
+    for fraction in (25, 50, 75, 100):
+        assert sub.cell_walltime(16, fraction) is None
+
+
+def test_default_wall_fits_the_shortest_partition_tier():
+    import re
+    sh = (Path(__file__).resolve().parent.parent
+          / "tuning" / "slurm" / "if_grid_eval.sh").read_text()
+    hours = int(re.search(r"#SBATCH --time=(\d+):", sh).group(1))
+    assert hours <= 3, "a longer default wall locks the cells out of the b1 tier"

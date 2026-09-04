@@ -66,6 +66,18 @@ PROTOCOL = [
 ]
 
 
+# Every cell generates for ~1h15m except the 0% column, whose policy does not
+# terminate: its responses run ~7x longer and the cell takes ~5h30m. The sbatch
+# default is sized for the short partition tier, which has the most nodes, so only
+# those cells ask for more.
+LONG_CELL_WALLTIME = "10:00:00"
+
+
+def cell_walltime(budget: int, fraction: int) -> str | None:
+    """sbatch --time override for cells the default wall cannot hold."""
+    return LONG_CELL_WALLTIME if fraction == 0 else None
+
+
 def cell_name(budget: int, fraction: int) -> str:
     return f"{budget}h_{fraction}"
 
@@ -99,8 +111,10 @@ def main():
         if args.cells and name not in args.cells:
             continue
         suffix = "_smoke" if args.num_prompts else ""
+        walltime = cell_walltime(*cell)
         cmd = [
-            "sbatch", f"--export=ALL,CELL_NAME={name}{suffix}", *args.sbatch_args,
+            "sbatch", f"--export=ALL,CELL_NAME={name}{suffix}",
+            *([f"--time={walltime}"] if walltime else []), *args.sbatch_args,
             SBATCH_SCRIPT,
             "--model-family", MODEL_FAMILY,
             "--merge-root", f"{MERGE_ROOT}/{name}",
