@@ -27,7 +27,7 @@ SBATCH_SCRIPT = "tuning/slurm/if_grid_eval.sh"
 OUT_DIR = "outputs/if_grid_n48"
 MODEL_FAMILY = "gemma3-12B"
 # Base+SFT-parent merged weights for a GRPO adapter; the job deletes its own.
-MERGE_ROOT = f"/scratch/{getpass.getuser()}/balance-budget/tmp/if_grid_merge"
+MERGE_ROOT = "./tmp/if_grid_merge"
 
 MODELS_DIR = "tuning/models"
 CELLS = {
