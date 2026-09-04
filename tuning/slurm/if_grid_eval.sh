@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=if_grid_eval
 #SBATCH --partition=gpubase_h100_b1,gpubase_h100_b2,gpubase_h100_b3,gpubase_h100_b4,gpubase_h100_b5
+#SBATCH --qos=high
 #SBATCH --gres=gpu:h100:1
 #SBATCH -c 8
 #SBATCH --mem=128GB
