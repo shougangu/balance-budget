@@ -18,7 +18,8 @@ from tuning.training.pipeline.vllm_sidecar import (
 
 # torchrun exports these into worker env; propagating them through sbatch
 # leaks the parent's rendezvous config to the child and defeats the per-job
-# MASTER_PORT default in unified_early_pipeline.sh.
+# MASTER_PORT default in unified_early_pipeline.sh. WANDB_RUN_ID is the SFT
+# job's own resume identity: a worker inheriting it logs into the SFT run.
 _TORCHRUN_ENV_VARS = (
     "MASTER_ADDR", "MASTER_PORT",
     "RANK", "LOCAL_RANK", "WORLD_SIZE", "LOCAL_WORLD_SIZE",
@@ -27,7 +28,7 @@ _TORCHRUN_ENV_VARS = (
     "TORCHELASTIC_USE_AGENT_STORE", "TORCHELASTIC_RUN_ID",
     "TORCHELASTIC_RESTART_COUNT", "TORCHELASTIC_MAX_RESTARTS",
     "TORCH_NCCL_ASYNC_ERROR_HANDLING",
-    "WANDB_SERVICE"
+    "WANDB_SERVICE", "WANDB_RUN_ID",
 )
 
 _LONG_SBATCH_FLAGS = (
