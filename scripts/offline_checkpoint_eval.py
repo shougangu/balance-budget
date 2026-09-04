@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 DEFAULT_BENCHMARKS = "olympiadbench,amc,aime24,aime25,hmmt_feb25,gsm8k,math500"
+DEFAULT_TEMPERATURE = 0.5
 TEMPLATES = ("auto", "simple", "repo", "native")
 
 
@@ -69,6 +70,7 @@ def build_calibration_argv(args, template: str) -> list[str]:
         "--max-model-len", str(args.max_model_len),
         "--tensor-parallel-size", str(args.tensor_parallel_size),
         "--gpu-memory-utilization", str(args.gpu_memory_utilization),
+        "--temperature", str(args.temperature),
         "--n-samples", str(args.n_samples),
         "--amc-n-samples", str(args.amc_n_samples),
         "--aime-n-samples", str(args.aime_n_samples),
@@ -82,13 +84,21 @@ def build_calibration_argv(args, template: str) -> list[str]:
     return argv
 
 
+def eval_run_name(args) -> str:
+    """eval_<checkpoint>, with the decode temperature appended when it is not the suite's."""
+    name = f"eval_{os.path.basename(os.path.normpath(args.checkpoint))}"
+    if args.temperature != DEFAULT_TEMPERATURE:
+        name += f"_T{args.temperature:g}"
+    return name
+
+
 def log_to_wandb(args, report: dict, total_minutes: float) -> None:
     import wandb
 
     run = wandb.init(
         project=args.wandb_project,
         group=args.wandb_group,
-        name=f"eval_{os.path.basename(os.path.normpath(args.checkpoint))}",
+        name=eval_run_name(args),
         job_type="offline-eval",
         tags=["offline-eval"],
         config={
@@ -97,6 +107,7 @@ def log_to_wandb(args, report: dict, total_minutes: float) -> None:
             "total_minutes": total_minutes,
             "model_family": args.model_family,
             "max_tokens": args.max_tokens,
+            "temperature": args.temperature,
             "benchmarks": args.benchmarks,
         },
     )
@@ -121,6 +132,8 @@ def parse_args(argv=None):
     parser.add_argument("--total-minutes", type=float, default=None,
                         help="Budget position to log at; default reads the checkpoint's "
                              "trainer state (absent on verl-exported RL marks)")
+    parser.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE,
+                        help="Decode temperature; the suite scores at 0.5, RL trains at 1.0")
     parser.add_argument("--max-tokens", type=int, default=32768)
     parser.add_argument("--max-model-len", type=int, default=36864)
     parser.add_argument("--tensor-parallel-size", type=int, default=1)

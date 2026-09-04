@@ -214,3 +214,23 @@ def test_watcher_partition_flag_reaches_sbatch(tmp_path):
     command = run.call_args.args[0]
     assert "--partition=gpubase_l40s_b1" in command
     assert command.index("--partition=gpubase_l40s_b1") < command.index(args.sbatch_script)
+
+
+def test_decode_temperature_reaches_the_sampler_and_names_the_run(tmp_path):
+    """RL policies are trained at temperature 1.0; scoring them at the suite's
+    0.5 as well needs the temperature to pass through and the two runs to be
+    told apart by name."""
+    import external_eval_calibration as cal
+
+    default = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot",
+    ])
+    hot = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--temperature", "1.0",
+    ])
+    assert cal.parse_args(oce.build_calibration_argv(default, template="repo")).temperature == 0.5
+    assert cal.parse_args(oce.build_calibration_argv(hot, template="repo")).temperature == 1.0
+    assert oce.eval_run_name(default) == "eval_ckpt"
+    assert oce.eval_run_name(hot) == "eval_ckpt_T1"
