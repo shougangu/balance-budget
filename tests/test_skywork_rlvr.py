@@ -75,3 +75,21 @@ def test_benchmark_near_duplicates_are_removed():
     benchmark_prompts = [COMPMATH_STRING.format(problem=benchmark)]
     kept = remove_benchmark_near_duplicates(rows, benchmark_prompts, threshold=0.7)
     assert [r["prompt"][-1]["content"] for r in kept] == [COMPMATH_STRING.format(problem=clean)]
+
+
+def test_builder_applies_its_own_difficulty_band(monkeypatch):
+    monkeypatch.setattr("tuning.data.skywork_rlvr.benchmark_prompts", lambda: [])
+    builder = SkyworkRLVR(max_difficulty=6)
+    builder._dataset = [_row("easy", difficulty=6), _row("hard", difficulty=7)] + [
+        _row(f"filler {i}", difficulty=0) for i in range(3)
+    ]
+    builder.format_dataset()
+    prompts = [r["prompt"][-1]["content"] for split in builder._dataset.values() for r in split]
+    assert COMPMATH_STRING.format(problem="easy") in prompts
+    assert COMPMATH_STRING.format(problem="hard") not in prompts
+
+
+def test_dataset_name_encodes_a_non_default_band():
+    from tuning.data.skywork_rlvr import dataset_name
+    assert dataset_name(12) == "rlvr-skywork"
+    assert dataset_name(6) == "rlvr-skywork-d6"

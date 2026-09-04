@@ -247,3 +247,33 @@ def test_build_config_carries_vllm_engine_kwargs_but_still_rejects_typos(tmp_pat
     typo.write_text("actor_rollout_ref:\n  rollout:\n    attention_backendd: TRITON_ATTN\n")
     with pytest.raises(ConfigKeyError):
         build_config(_args(typo), row)
+
+
+def test_build_config_applies_dotlist_overrides_after_the_yaml(tmp_path):
+    """Ablation arms differ from a campaign config in a handful of leaf values;
+    overrides land on top of the merged yaml and still reject unknown keys."""
+    import pytest
+    pytest.importorskip("verl")
+    from omegaconf.errors import ConfigKeyError
+
+    from tuning.verl.run_verl_grpo import build_config, parse_args
+
+    base = [
+        "--metadata-file", "m.json", "--claim-checkpoint", "/ckpt/a",
+        "--budget-minutes", "16", "--config", "tuning/verl/configs/llama3_8b_grpo.yaml",
+        "--wandb-project", "utilities", "--local-ckpt-root", str(tmp_path),
+    ]
+    row = {"checkpoint_path": "/ckpt/a", "total_minutes": 4.0}
+    config = build_config(parse_args(base + [
+        "--override", "actor_rollout_ref.actor.optim.lr=1e-6",
+        "--override", "actor_rollout_ref.actor.use_kl_loss=true",
+        "--override", "data.train_files=x.parquet",
+        "--override", "reward.reward_kwargs.overlong_buffer_cfg.penalty_factor=0.0",
+    ]), row)
+    assert config.actor_rollout_ref.actor.optim.lr == 1e-6
+    assert config.actor_rollout_ref.actor.use_kl_loss is True
+    assert config.data.train_files == "x.parquet"
+    assert config.reward.reward_kwargs.overlong_buffer_cfg.penalty_factor == 0.0
+
+    with pytest.raises(ConfigKeyError):
+        build_config(parse_args(base + ["--override", "actor_rollout_ref.actor.optim.lrr=1e-6"]), row)

@@ -38,6 +38,9 @@ def parse_args(argv=None):
                         help="verl's own (resumable, optimizer-bearing) checkpoint tree")
     parser.add_argument("--models-dir", default=None,
                         help="Where banked HF marks land; defaults to tuning MODELS_DIR")
+    parser.add_argument("--override", action="append", default=[], metavar="KEY=VALUE",
+                        help="Dotted config override applied after --config, e.g. "
+                             "actor_rollout_ref.actor.optim.lr=1e-6; unknown keys fail")
     return parser.parse_args(argv)
 
 
@@ -56,6 +59,8 @@ def build_config(args, row):
     # fails loudly.
     with open_dict(config.reward), open_dict(config.actor_rollout_ref.rollout.engine_kwargs):
         config = OmegaConf.merge(config, OmegaConf.load(args.config))
+    if args.override:
+        config = OmegaConf.merge(config, OmegaConf.from_dotlist(args.override))
 
     sft_minutes = float(row.get("total_minutes") or 0.0)
     parent = os.path.basename(os.path.normpath(row["checkpoint_path"]))

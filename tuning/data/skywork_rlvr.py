@@ -54,9 +54,17 @@ def benchmark_prompts():
     return prompts
 
 
+def dataset_name(max_difficulty):
+    """On-disk name; the band appears only when it differs from the default."""
+    if max_difficulty == MAX_DIFFICULTY:
+        return "rlvr-skywork"
+    return f"rlvr-skywork-d{max_difficulty}"
+
+
 class SkyworkRLVR(HFDataset):
-    def __init__(self):
+    def __init__(self, max_difficulty=MAX_DIFFICULTY):
         super().__init__("skywork")
+        self.max_difficulty = max_difficulty
 
     def _get_rows(self, dataset, max_difficulty=MAX_DIFFICULTY):
         seen = set()
@@ -84,7 +92,9 @@ class SkyworkRLVR(HFDataset):
         return rows
 
     def format_dataset(self):
-        rows = remove_benchmark_near_duplicates(self._get_rows(self._dataset), benchmark_prompts())
+        rows = remove_benchmark_near_duplicates(
+            self._get_rows(self._dataset, self.max_difficulty), benchmark_prompts()
+        )
         formatted_dataset = Dataset.from_list(rows).train_test_split(
             test_size=min(100, len(rows) - 1), shuffle=False
         )
@@ -94,8 +104,16 @@ class SkyworkRLVR(HFDataset):
 
 
 if __name__ == "__main__":
-    skywork = SkyworkRLVR()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build the Skywork-OR1 RLVR dataset.")
+    parser.add_argument("--max-difficulty", type=int, default=MAX_DIFFICULTY,
+                        help=f"Keep rows the {DIFFICULTY_MODEL} distill failed at most this "
+                             "many times out of 16")
+    cli = parser.parse_args()
+    name = dataset_name(cli.max_difficulty)
+    skywork = SkyworkRLVR(max_difficulty=cli.max_difficulty)
     skywork.load_from_huggingface(HF_PATH, split="math")
     skywork.format_dataset()
-    skywork.clear_old_datasets(prefix="rlvr-skywork")
-    skywork.save_dataset_to_disk(save_name="rlvr-skywork")
+    skywork.clear_old_datasets(prefix=name)
+    skywork.save_dataset_to_disk(save_name=name)
