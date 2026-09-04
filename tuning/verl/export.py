@@ -5,14 +5,27 @@ import os
 import shutil
 
 
-def carry_parent_config(parent_dir: str, export_dir: str) -> None:
-    """Replace the export's config.json with the SFT parent's.
+PARENT_FILES = (
+    "config.json",
+    "tokenizer_config.json",
+    "tokenizer.json",
+    "special_tokens_map.json",
+    "chat_template.jinja",
+)
 
-    RL changes weights only, so the parent's architecture config still
-    describes the export. verl's venv (transformers 5) re-serializes it in a
-    newer format (rope_parameters in place of rope_theta) that the eval venv's
-    transformers 4 reads with default values, which silently degrades every
-    RL score; the parent's file is what every other checkpoint in the lineage
-    is evaluated with.
+
+def carry_parent_config(parent_dir: str, export_dir: str) -> None:
+    """Replace the export's config and tokenizer files with the SFT parent's.
+
+    RL changes weights only, so the parent's architecture config and tokenizer
+    still describe the export. verl's venv (transformers 5) re-serializes both
+    in a newer format: rope_parameters in place of rope_theta, which the eval
+    venv's transformers 4 reads with default values and silently degrades every
+    RL score, and a TokenizersBackend tokenizer class it refuses to load at all.
+    The parent's files are what every other checkpoint in the lineage is
+    evaluated with.
     """
-    shutil.copyfile(os.path.join(parent_dir, "config.json"), os.path.join(export_dir, "config.json"))
+    for name in PARENT_FILES:
+        source = os.path.join(parent_dir, name)
+        if os.path.exists(source):
+            shutil.copyfile(source, os.path.join(export_dir, name))
