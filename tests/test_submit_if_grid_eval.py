@@ -65,3 +65,14 @@ def test_default_wall_fits_the_shortest_partition_tier():
           / "tuning" / "slurm" / "if_grid_eval.sh").read_text()
     hours = int(re.search(r"#SBATCH --time=(\d+):", sh).group(1))
     assert hours <= 3, "a longer default wall locks the cells out of the b1 tier"
+
+
+def test_merge_root_sits_where_the_job_cleans_up():
+    # Each cell merges a ~23 GB base+SFT-parent copy that only it reads. The sbatch
+    # trap deletes the merge on exit, but only under the prefix it matches; a root
+    # outside that prefix leaks the full merge per cell.
+    import re
+    sh = (Path(__file__).resolve().parent.parent
+          / "tuning" / "slurm" / "if_grid_eval.sh").read_text()
+    prefix = re.search(r'"\$merge_root" == (\S+)/\*', sh).group(1)
+    assert sub.MERGE_ROOT.startswith(prefix + "/")
