@@ -234,3 +234,103 @@ def test_decode_temperature_reaches_the_sampler_and_names_the_run(tmp_path):
     assert cal.parse_args(oce.build_calibration_argv(hot, template="repo")).temperature == 1.0
     assert oce.eval_run_name(default) == "eval_ckpt"
     assert oce.eval_run_name(hot) == "eval_ckpt_T1"
+
+
+def test_eval_logs_into_the_training_run_when_one_is_named(tmp_path):
+    """One run per eval buries the project; naming the training run folds the
+    point onto that run's own budget axis instead."""
+    args = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-run-id", "l8bv216kf3",
+        "--wandb-group", "l8bv216kf3",
+    ])
+    seen = {}
+
+    class FakeRun:
+        def define_metric(self, *a, **k): seen.setdefault("metrics", []).append((a, k))
+        def log(self, row): seen["row"] = row
+        def finish(self): seen["finished"] = True
+
+    def fake_init(**kwargs):
+        seen["init"] = kwargs
+        return FakeRun()
+
+    with patch.dict(sys.modules, {"wandb": type(sys)("wandb")}):
+        sys.modules["wandb"].init = fake_init
+        oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.5}}}, total_minutes=3846.1)
+
+    assert seen["init"]["id"] == "l8bv216kf3"
+    assert seen["init"]["resume"] == "allow"
+    assert "name" not in seen["init"]
+    assert seen["row"]["train/total_minutes"] == 3846.1
+    assert seen["row"]["eval/math500/pass_at_1"] == 0.5
+    assert seen["finished"] is True
+
+
+def test_eval_still_makes_its_own_run_when_no_training_run_is_named(tmp_path):
+    args = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot",
+    ])
+    seen = {}
+
+    class FakeRun:
+        def define_metric(self, *a, **k): pass
+        def log(self, row): pass
+        def finish(self): pass
+
+    def fake_init(**kwargs):
+        seen["init"] = kwargs
+        return FakeRun()
+
+    with patch.dict(sys.modules, {"wandb": type(sys)("wandb")}):
+        sys.modules["wandb"].init = fake_init
+        oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.5}}}, total_minutes=1.0)
+
+    assert seen["init"]["name"] == "eval_ckpt"
+    assert "id" not in seen["init"]
+
+
+def test_hot_decode_points_are_namespaced_so_both_temperatures_plot(tmp_path):
+    """Merged onto one run, T=0.5 and T=1.0 readings must not overwrite each other."""
+    hot = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-run-id", "r1", "--temperature", "1.0",
+    ])
+    assert oce.metric_prefix(hot) == "evalT1"
+    cool = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-run-id", "r1",
+    ])
+    assert oce.metric_prefix(cool) == "eval"
+
+
+def test_submitter_points_each_eval_at_the_run_that_trained_the_checkpoint(tmp_path):
+    """SFT marks carry wandb_run_id, RL banks also carry rl_wandb_run_id; the eval
+    joins whichever run actually produced those weights."""
+    metadata = tmp_path / "marks.json"
+    metadata.write_text("")
+    args = soe.parse_args([
+        "--metadata-files", str(metadata), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot",
+    ])
+    captured = []
+
+    class Result:
+        stdout = "Submitted batch job 1\n"
+
+    def fake_run(command, **kwargs):
+        captured.append(command)
+        return Result()
+
+    mark = {"checkpoint_path": str(tmp_path / "m"), "wandb_run_id": "sftrun",
+            "sft_wandb_run_id": "sftrun", "total_minutes": 240.0}
+    bank = {"checkpoint_path": str(tmp_path / "b"), "wandb_run_id": "rlrun",
+            "rl_wandb_run_id": "rlrun", "sft_wandb_run_id": "sftrun", "total_minutes": 960.0}
+    with patch.object(soe.subprocess, "run", side_effect=fake_run), \
+         patch.object(soe, "mark_eval_submitted"):
+        soe.submit_eval(str(metadata), mark, args)
+        soe.submit_eval(str(metadata), bank, args)
+
+    assert captured[0][captured[0].index("--wandb-run-id") + 1] == "sftrun"
+    assert captured[1][captured[1].index("--wandb-run-id") + 1] == "rlrun"

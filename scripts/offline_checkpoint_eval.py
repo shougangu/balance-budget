@@ -92,13 +92,17 @@ def eval_run_name(args) -> str:
     return name
 
 
+def metric_prefix(args) -> str:
+    """Namespace for the scores, so both decode temperatures coexist on one run."""
+    return "eval" if args.temperature == DEFAULT_TEMPERATURE else "evalT1"
+
+
 def log_to_wandb(args, report: dict, total_minutes: float) -> None:
     import wandb
 
-    run = wandb.init(
+    settings = dict(
         project=args.wandb_project,
         group=args.wandb_group,
-        name=eval_run_name(args),
         job_type="offline-eval",
         tags=["offline-eval"],
         config={
@@ -111,11 +115,19 @@ def log_to_wandb(args, report: dict, total_minutes: float) -> None:
             "benchmarks": args.benchmarks,
         },
     )
+    if args.wandb_run_id:
+        # One point on the training run's own curve; a run per eval buries the project.
+        settings.update(id=args.wandb_run_id, resume="allow")
+    else:
+        settings.update(name=eval_run_name(args))
+    run = wandb.init(**settings)
+    prefix = metric_prefix(args)
     # Late logging at the parent's budget position: eval curves share the
     # training runs' x-axis instead of this run's own step counter.
     run.define_metric("train/total_minutes")
-    run.define_metric("eval/*", step_metric="train/total_minutes")
-    run.log({**flatten_report(report), "train/total_minutes": total_minutes})
+    run.define_metric(f"{prefix}/*", step_metric="train/total_minutes")
+    scores = {f"{prefix}/{k[len('eval/'):]}": v for k, v in flatten_report(report).items()}
+    run.log({**scores, "train/total_minutes": total_minutes})
     run.finish()
 
 
@@ -124,6 +136,9 @@ def parse_args(argv=None):
     parser.add_argument("--checkpoint", required=True, help="HF-format checkpoint dir")
     parser.add_argument("--model-family", required=True, help="e.g. qwen3-8B")
     parser.add_argument("--wandb-project", required=True)
+    parser.add_argument("--wandb-run-id", default=None,
+                        help="Log onto this existing training run instead of creating "
+                             "one run per eval; points land on its train/total_minutes axis")
     parser.add_argument("--wandb-group", default=None,
                         help="Parent training run id; default parsed from the checkpoint name")
     parser.add_argument("--benchmarks", default=DEFAULT_BENCHMARKS)

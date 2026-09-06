@@ -45,6 +45,11 @@ def submit_eval(metadata_file: str, row: dict, args) -> str:
     ]
     if row.get("sft_wandb_run_id"):
         command += ["--wandb-group", row["sft_wandb_run_id"]]
+    # An RL bank's scores belong on the worker run that produced it; an SFT mark's
+    # on the run that trained it. Either way the point joins an existing curve.
+    training_run = row.get("rl_wandb_run_id") or row.get("wandb_run_id")
+    if training_run:
+        command += ["--wandb-run-id", training_run]
     if row.get("total_minutes") is not None:
         command += ["--total-minutes", str(row["total_minutes"])]
     if args.tensor_parallel_size:
