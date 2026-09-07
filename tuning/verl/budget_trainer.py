@@ -1,5 +1,5 @@
-# ABOUTME: verl RayPPOTrainer variant that spends a GPU-minute budget: ticks a wall x nGPU
-# ABOUTME: clock once per step, banks HF checkpoints + metadata rows at marks, stops at budget.
+# ABOUTME: GPU-minute budget clock for verl trainers: ticks a wall x nGPU clock once per
+# ABOUTME: step, banks HF checkpoints + metadata rows at marks, stops at budget; v0 binding.
 
 import json
 import os
@@ -9,7 +9,8 @@ import time
 import ray
 
 # verl 0.9.0 (pinned; see SETUP.md). The v0 stack is deprecated upstream but is the
-# battle-tested synchronous colocate path; revisit on any verl upgrade.
+# battle-tested synchronous colocate path; budget_trainer_v1 binds the same clock to
+# the v1 (TransferQueue) trainer, which is where dynamic sampling lives.
 from verl.trainer import main_ppo_v0
 from verl.trainer.ppo.ray_trainer import RayPPOTrainer
 
@@ -20,21 +21,22 @@ from tuning.verl.export import carry_parent_config
 CLOCK_FILENAME = "budget_clock.json"
 
 
-class BudgetTrackedTrainer(RayPPOTrainer):
-    """RayPPOTrainer whose stopping condition is a GPU-minute budget, not a step count.
+class BudgetClock:
+    """Stopping condition and banking for a verl trainer that spends a GPU-minute budget.
 
-    The clock advances by (wall seconds since the previous tick) x nGPU, seeded with
-    the claimed SFT mark's total_minutes, so train/total_minutes is the cumulative
-    cell budget exactly as on the SFT side. Hooks are deliberately narrow:
-    _get_gen_batch runs once per step at step start and decides; _save_checkpoint is
-    verl's own end-of-step save, which is where a decided mark actually banks so the
-    banked weights, dataloader state, and step label all agree; total_training_steps
-    controls is_last_step.
+    Mixed into a trainer class. The clock advances by (wall seconds since the previous
+    tick) x nGPU, seeded with the claimed SFT mark's total_minutes, so
+    train/total_minutes is the cumulative cell budget exactly as on the SFT side.
+    The host trainer calls _budget_tick once at the start of every step, brackets its
+    own end-of-step save with _advance_clock and _finish_save so the banked weights,
+    dataloader state, step label and persisted clock all agree, and calls
+    _restore_clock after loading a checkpoint. A decided mark or the budget end pulls
+    trainer.save_freq to 1 so the save lands on the step now starting, and the budget
+    end also caps total_training_steps so the loop ends after that step.
     """
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        budget = self.config.budget
+    def _init_budget(self, config):
+        budget = config.budget
         self._budget_minutes = float(budget.budget_minutes)
         self._total_seconds = float(budget.initial_total_minutes) * 60.0
         self._metadata_path = budget.metadata_path
@@ -49,7 +51,7 @@ class BudgetTrackedTrainer(RayPPOTrainer):
         )
         self._tick = None
         self._pending_banks = []
-        self._native_save_freq = self.config.trainer.save_freq
+        self._native_save_freq = config.trainer.save_freq
         assert self._native_save_freq > 0, (
             "budget banking rides on verl's end-of-step save; set trainer.save_freq > 0"
         )
@@ -67,10 +69,6 @@ class BudgetTrackedTrainer(RayPPOTrainer):
         if self._tick is not None:
             self._total_seconds += (now - self._tick) * self._n_gpus()
         self._tick = now
-
-    def _get_gen_batch(self, batch):
-        self._budget_tick()
-        return super()._get_gen_batch(batch)
 
     def _budget_tick(self):
         if self._tick is None:
@@ -92,14 +90,15 @@ class BudgetTrackedTrainer(RayPPOTrainer):
                 print(f"[Budget] {decision.metadata_value:g}m mark crossed "
                       f"(actual {total_minutes:.2f}m); banking at this step's save")
             self._pending_banks.extend(decisions)
-            # Pull verl's periodic save onto this step; _save_checkpoint restores it.
+            # Pull verl's periodic save onto this step; _finish_save restores it.
             self.config.trainer.save_freq = 1
 
         if total_minutes >= self._budget_minutes:
-            # Make the step now starting the last one; fit() saves and returns.
+            # Make the step now starting the last one and make sure it saves.
             print(f"[Budget] budget {self._budget_minutes:g}m reached at "
                   f"{total_minutes:.2f}m; stopping after this step")
             self.total_training_steps = min(self.total_training_steps, self.global_steps)
+            self.config.trainer.save_freq = 1
 
     def _log_total_minutes(self, total_minutes):
         import wandb
@@ -114,11 +113,7 @@ class BudgetTrackedTrainer(RayPPOTrainer):
             self.config.trainer.default_local_dir, f"global_step_{self.global_steps}",
         )
 
-    def _save_checkpoint(self):
-        # Fold the step just finished into the clock so the persisted clock and any
-        # banked row describe the weights being saved.
-        self._advance_clock()
-        super()._save_checkpoint()
+    def _finish_save(self):
         with open(os.path.join(self._global_step_dir(), CLOCK_FILENAME), "w") as fh:
             json.dump({"total_seconds": self._total_seconds}, fh)
         for decision in self._pending_banks:
@@ -152,8 +147,7 @@ class BudgetTrackedTrainer(RayPPOTrainer):
         })
         print(f"[Budget] banked {destination}")
 
-    def _load_checkpoint(self):
-        super()._load_checkpoint()
+    def _restore_clock(self):
         if self.global_steps <= 0:
             return
         clock_path = os.path.join(self._global_step_dir(), CLOCK_FILENAME)
@@ -162,6 +156,34 @@ class BudgetTrackedTrainer(RayPPOTrainer):
                 self._total_seconds = float(json.load(fh)["total_seconds"])
             print(f"[Budget] resumed clock at {self.total_minutes():.2f}m "
                   f"(step {self.global_steps})")
+
+
+class BudgetTrackedTrainer(BudgetClock, RayPPOTrainer):
+    """RayPPOTrainer on the budget clock.
+
+    _get_gen_batch runs once per step at step start, before fit() decides
+    is_last_step, so the tick's cap on total_training_steps makes the step now
+    starting the last one; _save_checkpoint is verl's own end-of-step save.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._init_budget(self.config)
+
+    def _get_gen_batch(self, batch):
+        self._budget_tick()
+        return super()._get_gen_batch(batch)
+
+    def _save_checkpoint(self):
+        # Fold the step just finished into the clock so the persisted clock and any
+        # banked row describe the weights being saved.
+        self._advance_clock()
+        super()._save_checkpoint()
+        self._finish_save()
+
+    def _load_checkpoint(self):
+        super()._load_checkpoint()
+        self._restore_clock()
 
 
 class _BudgetTaskRunner(main_ppo_v0.BaseTaskRunner):

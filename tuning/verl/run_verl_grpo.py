@@ -41,6 +41,10 @@ def parse_args(argv=None):
     parser.add_argument("--override", action="append", default=[], metavar="KEY=VALUE",
                         help="Dotted config override applied after --config, e.g. "
                              "actor_rollout_ref.actor.optim.lr=1e-6; unknown keys fail")
+    parser.add_argument("--trainer-impl", choices=("v0", "v1"), default="v1",
+                        help="verl trainer generation; v1 carries dynamic sampling "
+                             "(algorithm.filter_groups), v0 resumes checkpoint trees "
+                             "written by earlier v0 workers")
     return parser.parse_args(argv)
 
 
@@ -68,7 +72,11 @@ def build_config(args, row):
 
     from tuning.config import MODELS_DIR
     with open_dict(config):
-        config.trainer.use_v1 = False
+        config.trainer.use_v1 = args.trainer_impl == "v1"
+        if config.trainer.use_v1:
+            from tuning.verl.budget_trainer_v1 import TRAINER_MODE
+            config.trainer.v1.trainer_mode = TRAINER_MODE
+            config.transfer_queue.enable = True
         config.trainer.project_name = args.wandb_project
         config.trainer.experiment_name = experiment
         config.trainer.logger = ["console", "wandb"]
@@ -112,9 +120,12 @@ def main(argv=None):
     config = build_config(args, row)
 
     from verl.trainer.main_ppo import run_ppo
-    from tuning.verl.budget_trainer import BudgetTaskRunner
+    if args.trainer_impl == "v1":
+        from tuning.verl.budget_trainer_v1 import BudgetTaskRunnerV1 as task_runner
+    else:
+        from tuning.verl.budget_trainer import BudgetTaskRunner as task_runner
 
-    run_ppo(config, task_runner_class=BudgetTaskRunner)
+    run_ppo(config, task_runner_class=task_runner)
     mark_completed(args.metadata_file, args.claim_checkpoint)
     print(f"[run_verl_grpo] completed {args.claim_checkpoint} "
           f"at budget {args.budget_minutes:g}m")
