@@ -211,15 +211,43 @@ def test_campaign_configs_penalize_overlong_responses():
     guard against the length-collapse mode of the TRL long runs."""
     import yaml
 
-    for name in ("qwen3_8b_grpo", "qwen3_14b_grpo", "llama3_8b_grpo", "smoke_qwen3_grpo"):
+    for name in ("qwen3_8b_grpo", "qwen3_14b_grpo", "smoke_qwen3_grpo"):
         with open(f"tuning/verl/configs/{name}.yaml") as fh:
             config = yaml.safe_load(fh)
         reward = config["reward"]
         assert reward["reward_manager"]["name"] == "dapo", name
         buffer = reward["reward_kwargs"]["overlong_buffer_cfg"]
         assert buffer["enable"] is True, name
+        assert buffer["penalty_factor"] > 0, name
         assert 0 < buffer["len"] < config["data"]["max_response_length"], name
         assert reward["reward_kwargs"]["max_resp_len"] == config["data"]["max_response_length"], name
+
+
+def test_llama_config_carries_the_recipe_that_trains_without_collapse():
+    """The l8bv216kf3 ablations from the 3840 GPU-min mark: lr 5e-6 collapsed
+    every worker, lr 1e-6 with a small KL to the SFT parent on the <=6
+    difficulty pool trained 111 steps without collapse, and the overlong
+    penalty bought brevity with accuracy, so truncation grades as a plain wrong
+    answer (the buffer stays on for its length logging)."""
+    import yaml
+
+    with open("tuning/verl/configs/llama3_8b_grpo.yaml") as fh:
+        config = yaml.safe_load(fh)
+    actor = config["actor_rollout_ref"]["actor"]
+    assert actor["optim"]["lr"] == 1e-6
+    assert actor["clip_ratio_high"] == 0.2
+    assert actor["use_kl_loss"] is True
+    assert actor["kl_loss_coef"] == 0.001
+    ref = config["actor_rollout_ref"]["ref"]
+    assert ref["fsdp_config"]["param_offload"] is True
+    assert ref["log_prob_use_dynamic_bsz"] is True
+    assert ref["log_prob_max_token_len_per_gpu"] == 36864
+    assert config["data"]["train_files"] == "tuning/data/datasets/verl/rlvr-skywork-d6.train.parquet"
+    assert config["data"]["val_files"] == "tuning/data/datasets/verl/rlvr-skywork-d6.test.parquet"
+    reward = config["reward"]
+    assert reward["reward_manager"]["name"] == "dapo"
+    assert reward["reward_kwargs"]["overlong_buffer_cfg"]["penalty_factor"] == 0.0
+    assert reward["reward_kwargs"]["max_resp_len"] == config["data"]["max_response_length"]
 
 
 def test_build_config_carries_vllm_engine_kwargs_but_still_rejects_typos(tmp_path):

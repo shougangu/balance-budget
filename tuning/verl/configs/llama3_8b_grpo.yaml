@@ -2,8 +2,9 @@
 # ABOUTME: Qwen3-8B recipe at a 16k response cap, matching the 16k SFT length of its lineage.
 
 data:
-  train_files: tuning/data/datasets/verl/rlvr-skywork.train.parquet
-  val_files: tuning/data/datasets/verl/rlvr-skywork.test.parquet
+  # The 1.5B-distill difficulty <=6 band: easier than the <=12 default pool.
+  train_files: tuning/data/datasets/verl/rlvr-skywork-d6.train.parquet
+  val_files: tuning/data/datasets/verl/rlvr-skywork-d6.test.parquet
   train_batch_size: 64
   max_prompt_length: 2048
   max_response_length: 16384
@@ -22,15 +23,23 @@ actor_rollout_ref:
     # Chunked entropy keeps the fp32 logits of llama's 128k vocab off the peak.
     entropy_from_logits_with_chunking: true
     clip_ratio_low: 0.2
-    clip_ratio_high: 0.28
-    use_kl_loss: false
+    clip_ratio_high: 0.2
+    # A small KL to the SFT parent; lr 5e-6 without it collapsed every worker
+    # of the l8bv216kf3 ladder (entropy up, length explosion by step ~125).
+    use_kl_loss: true
+    kl_loss_coef: 0.001
     entropy_coeff: 0.0
     optim:
-      lr: 5.0e-6
+      lr: 1.0e-6
     fsdp_config:
       param_offload: true
       optimizer_offload: true
       forward_prefetch: true
+  ref:
+    fsdp_config:
+      param_offload: true
+    log_prob_use_dynamic_bsz: true
+    log_prob_max_token_len_per_gpu: 36864
   rollout:
     name: vllm
     n: 8
@@ -59,9 +68,9 @@ reward:
   custom_reward_function:
     path: tuning/verl/reward.py
     name: compute_score
-  # DAPO soft overlong punishment: a response inside the last `len` tokens of
-  # the cap loses up to penalty_factor, so a truncated answer is not graded
-  # like a confidently wrong one (length collapse guard).
+  # DAPO soft overlong punishment is off: on llama it bought brevity with
+  # accuracy, so a truncated answer grades as a plain wrong one. The buffer
+  # stays enabled for its overlong logging.
   reward_manager:
     name: dapo
   reward_kwargs:
@@ -69,7 +78,7 @@ reward:
     overlong_buffer_cfg:
       enable: true
       len: 4096
-      penalty_factor: 1.0
+      penalty_factor: 0.0
       log: true
 
 trainer:
