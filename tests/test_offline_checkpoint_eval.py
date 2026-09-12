@@ -334,3 +334,25 @@ def test_submitter_points_each_eval_at_the_run_that_trained_the_checkpoint(tmp_p
 
     assert captured[0][captured[0].index("--wandb-run-id") + 1] == "sftrun"
     assert captured[1][captured[1].index("--wandb-run-id") + 1] == "rlrun"
+
+
+def test_hot_decode_reports_do_not_overwrite_the_suite_report(tmp_path):
+    """Both temperatures score the same checkpoint dir; the T=1.0 report and its
+    generations must land beside the T=0.5 ones, not on top of them."""
+    base = ["--checkpoint", str(tmp_path), "--model-family", "llama3-8B", "--wandb-project", "p"]
+    assert oce.parse_args(base).out == str(tmp_path / "offline_eval.json")
+    assert oce.parse_args(base + ["--temperature", "1.0"]).out == str(tmp_path / "offline_eval_T1.json")
+
+
+def test_seed_sweep_draws_seeded_single_sample_passes(tmp_path):
+    """One n>1 vLLM request lengthens every sample; consecutive-seed n=1 passes
+    reproduce the n=1 protocol, so multi-sample MATH-500 goes through the sweep."""
+    import external_eval_calibration as cal
+
+    base = ["--checkpoint", str(tmp_path), "--model-family", "llama3-8B", "--wandb-project", "p"]
+    plain = cal.parse_args(oce.build_calibration_argv(oce.parse_args(base), template="repo"))
+    swept = cal.parse_args(oce.build_calibration_argv(
+        oce.parse_args(base + ["--n-samples", "4", "--seed-sweep"]), template="repo"))
+    assert plain.seed_sweep is False
+    assert swept.seed_sweep is True
+    assert swept.n_samples == 4

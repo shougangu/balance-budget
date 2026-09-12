@@ -79,6 +79,8 @@ def build_calibration_argv(args, template: str) -> list[str]:
     ]
     if args.num_prompts is not None:
         argv += ["--num-prompts", str(args.num_prompts)]
+    if args.seed_sweep:
+        argv.append("--seed-sweep")
     if args.save_generations:
         argv.append("--save-generations")
     return argv
@@ -160,15 +162,22 @@ def parse_args(argv=None):
     parser.add_argument("--aime-n-samples", type=int, default=16,
                         help="Samples for the 30-problem sets (AIME 24/25/26, HMMT).")
     parser.add_argument("--k-values", type=int, nargs="+", default=[1, 4, 16])
+    parser.add_argument("--seed-sweep", action="store_true",
+                        help="Draw each benchmark's samples as consecutive-seed n=1 passes; "
+                             "one n>1 request lengthens every sample")
     parser.add_argument("--num-prompts", type=int, default=None)
     parser.add_argument("--save-generations", action=argparse.BooleanOptionalAction,
                         default=True, help="Keep generations.jsonl beside the report for regrading")
     parser.add_argument("--out", default=None,
-                        help="Report path; default <checkpoint>/offline_eval.json")
+                        help="Report path; default <checkpoint>/offline_eval.json, "
+                             "offline_eval_T<temperature>.json off the suite's temperature")
     parser.add_argument("--no-wandb", action="store_true")
     args = parser.parse_args(argv)
     if args.out is None:
-        args.out = os.path.join(args.checkpoint, "offline_eval.json")
+        report = "offline_eval.json"
+        if args.temperature != DEFAULT_TEMPERATURE:
+            report = f"offline_eval_T{args.temperature:g}.json"
+        args.out = os.path.join(args.checkpoint, report)
     if args.wandb_group is None:
         args.wandb_group = wandb_group_from_checkpoint(args.checkpoint)
     return args
