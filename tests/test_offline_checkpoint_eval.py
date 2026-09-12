@@ -236,6 +236,22 @@ def test_decode_temperature_reaches_the_sampler_and_names_the_run(tmp_path):
     assert oce.eval_run_name(hot) == "eval_ckpt_T1"
 
 
+def _fake_wandb(init, run_state):
+    """A wandb stand-in whose public API reports the named training run in run_state."""
+    module = type(sys)("wandb")
+    module.init = init
+
+    class Api:
+        default_entity = "team"
+
+        def run(self, path):
+            Api.looked_up = path
+            return type("Run", (), {"state": run_state})()
+
+    module.Api = Api
+    return module
+
+
 def test_eval_logs_into_the_training_run_when_one_is_named(tmp_path):
     """One run per eval buries the project; naming the training run folds the
     point onto that run's own budget axis instead."""
@@ -255,8 +271,7 @@ def test_eval_logs_into_the_training_run_when_one_is_named(tmp_path):
         seen["init"] = kwargs
         return FakeRun()
 
-    with patch.dict(sys.modules, {"wandb": type(sys)("wandb")}):
-        sys.modules["wandb"].init = fake_init
+    with patch.dict(sys.modules, {"wandb": _fake_wandb(fake_init, run_state="failed")}):
         oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.5}}}, total_minutes=3846.1)
 
     assert seen["init"]["id"] == "l8bv216kf3"
@@ -356,3 +371,31 @@ def test_seed_sweep_draws_seeded_single_sample_passes(tmp_path):
     assert plain.seed_sweep is False
     assert swept.seed_sweep is True
     assert swept.n_samples == 4
+
+
+def test_eval_makes_its_own_run_while_the_training_run_is_still_writing(tmp_path):
+    """An SFT mark or an intermediate RL bank is scored while its training run is
+    live; resuming that run from a second process would interleave two writers."""
+    args = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-run-id", "l8bv216kf3",
+    ])
+    seen = {}
+
+    class FakeRun:
+        def define_metric(self, *a, **k): pass
+        def log(self, row): seen["row"] = row
+        def finish(self): pass
+
+    def fake_init(**kwargs):
+        seen["init"] = kwargs
+        return FakeRun()
+
+    fake = _fake_wandb(fake_init, run_state="running")
+    with patch.dict(sys.modules, {"wandb": fake}):
+        oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.5}}}, total_minutes=1.0)
+
+    assert fake.Api.looked_up == "team/longcot/l8bv216kf3"
+    assert seen["init"]["name"] == "eval_ckpt"
+    assert "id" not in seen["init"]
+    assert seen["row"]["eval/math500/pass_at_1"] == 0.5

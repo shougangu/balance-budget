@@ -99,6 +99,18 @@ def metric_prefix(args) -> str:
     return "eval" if args.temperature == DEFAULT_TEMPERATURE else "evalT1"
 
 
+def training_run_is_live(wandb, project: str, run_id: str) -> bool:
+    """True while another process may still be writing the run, or when its state
+    cannot be read; resuming a live run from here would interleave two writers."""
+    try:
+        api = wandb.Api()
+        return api.run(f"{api.default_entity}/{project}/{run_id}").state == "running"
+    except Exception as exc:  # noqa: BLE001 - any lookup failure means "don't touch it"
+        print(f"[offline-eval] could not read state of run {run_id} ({exc!r}); "
+              "logging to a separate eval run")
+        return True
+
+
 def log_to_wandb(args, report: dict, total_minutes: float) -> None:
     import wandb
 
@@ -117,7 +129,7 @@ def log_to_wandb(args, report: dict, total_minutes: float) -> None:
             "benchmarks": args.benchmarks,
         },
     )
-    if args.wandb_run_id:
+    if args.wandb_run_id and not training_run_is_live(wandb, args.wandb_project, args.wandb_run_id):
         # One point on the training run's own curve; a run per eval buries the project.
         settings.update(id=args.wandb_run_id, resume="allow")
     else:
