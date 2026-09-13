@@ -138,6 +138,20 @@ def test_load_restores_the_persisted_clock(cls, tmp_path, monkeypatch):
     assert trainer.total_minutes() == 10.0
 
 
+@pytest.mark.parametrize("step, dumped", [(19, False), (20, True)])
+def test_v1_dumps_rollouts_only_every_tenth_step(tmp_path, monkeypatch, step, dumped):
+    from verl.trainer.ppo.v1.trainer_base import PPOTrainer
+    from tuning.verl.budget_trainer_v1 import BudgetTrackedTrainerV1
+
+    dumps = []
+    monkeypatch.setattr(PPOTrainer, "_log_rollout_data",
+                        lambda self, batch, timing, path: dumps.append(path))
+    trainer = _bare_trainer(BudgetTrackedTrainerV1, tmp_path)
+    trainer.global_steps = step
+    trainer._log_rollout_data(None, {}, "/dump")
+    assert dumps == (["/dump"] if dumped else [])
+
+
 def test_build_config_defaults_to_the_v1_budget_trainer(tmp_path):
     from tuning.verl.run_verl_grpo import build_config, parse_args
 

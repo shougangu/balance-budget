@@ -86,6 +86,8 @@ def build_config(args, row):
         config.trainer.total_epochs = 10000  # the budget clock terminates the run
         config.trainer.resume_mode = "auto"
         config.trainer.default_local_dir = os.path.join(args.local_ckpt_root, experiment)
+        # A sibling of the global_step_* dirs, so checkpoint pruning leaves it alone.
+        config.trainer.rollout_data_dir = os.path.join(config.trainer.default_local_dir, "rollouts")
         config.actor_rollout_ref.model.path = row["checkpoint_path"]
         # hf_model makes every verl save carry a full HF copy for banking.
         config.actor_rollout_ref.actor.checkpoint.save_contents = [

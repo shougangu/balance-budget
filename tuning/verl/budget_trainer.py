@@ -17,8 +17,14 @@ from verl.trainer.ppo.ray_trainer import RayPPOTrainer
 from tuning.training.passk.decisions import CheckpointDecisionEngine
 from tuning.training.pipeline.checkpoint_metadata import append_metadata_row
 from tuning.verl.export import carry_parent_config
+from tuning.verl.rollout_metrics import group_outcome_fractions, sample_indices
 
 CLOCK_FILENAME = "budget_clock.json"
+# Steps between full rollout dumps (JSONL on disk) and wandb sample tables; one dump of
+# a 64x8 batch at 16k tokens is ~15 MB.
+ROLLOUT_SAMPLE_EVERY = 10
+SAMPLE_GROUPS = 4
+SAMPLE_PER_GROUP = 4
 
 
 class BudgetClock:
@@ -101,10 +107,16 @@ class BudgetClock:
             self.config.trainer.save_freq = 1
 
     def _log_total_minutes(self, total_minutes):
+        self._log_into_step({"train/total_minutes": total_minutes})
+
+    def _log_into_step(self, data):
+        """Stage data in the wandb row verl commits at the end of the current step."""
         import wandb
         if wandb.run is not None:
-            wandb.log({"train/total_minutes": total_minutes},
-                      step=self.global_steps, commit=False)
+            wandb.log(data, step=self.global_steps, commit=False)
+
+    def _is_rollout_sample_step(self):
+        return self.global_steps % ROLLOUT_SAMPLE_EVERY == 0
 
     # -- banking on verl's own save -------------------------------------------
 
@@ -184,6 +196,27 @@ class BudgetTrackedTrainer(BudgetClock, RayPPOTrainer):
     def _load_checkpoint(self):
         super()._load_checkpoint()
         self._restore_clock()
+
+    def _log_rollout_data(self, batch, reward_extra_infos_dict, timing_raw, rollout_data_dir):
+        # verl calls this every step once trainer.rollout_data_dir is set, after the
+        # update and before the step's metrics are committed.
+        uids = batch.non_tensor_batch["uid"].tolist()
+        scores = batch.batch["token_level_scores"].sum(-1).tolist()
+        self._log_into_step(group_outcome_fractions(uids, scores))
+        if not self._is_rollout_sample_step():
+            return
+        super()._log_rollout_data(batch, reward_extra_infos_dict, timing_raw, rollout_data_dir)
+        import wandb
+        lengths = batch.batch["response_mask"].sum(-1).tolist()
+        rows = [
+            [uids[i],
+             self.tokenizer.decode(batch.batch["prompts"][i], skip_special_tokens=True),
+             self.tokenizer.decode(batch.batch["responses"][i], skip_special_tokens=True),
+             float(scores[i]), int(lengths[i])]
+            for i in sample_indices(uids, scores, SAMPLE_GROUPS, SAMPLE_PER_GROUP)
+        ]
+        columns = ["uid", "prompt", "response", "score", "response_tokens"]
+        self._log_into_step({"rollouts/samples": wandb.Table(columns=columns, data=rows)})
 
 
 class _BudgetTaskRunner(main_ppo_v0.BaseTaskRunner):

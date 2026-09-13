@@ -41,6 +41,11 @@ class BudgetTrackedTrainerV1(BudgetClock, PPOTrainerSync):
         super()._load_checkpoint()
         self._restore_clock()
 
+    def _log_rollout_data(self, batch, timing_raw, rollout_data_dir):
+        # verl calls this every step once trainer.rollout_data_dir is set.
+        if self._is_rollout_sample_step():
+            super()._log_rollout_data(batch, timing_raw, rollout_data_dir)
+
 
 class _BudgetTaskRunnerV1(main_ppo.TaskRunnerV1.__ray_actor_class__):
     """Upstream TaskRunnerV1.run, with this module imported in the actor process so
