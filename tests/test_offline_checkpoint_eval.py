@@ -236,7 +236,7 @@ def test_decode_temperature_reaches_the_sampler_and_names_the_run(tmp_path):
     assert oce.eval_run_name(hot) == "eval_ckpt_T1"
 
 
-def _fake_wandb(init, run_state):
+def _fake_wandb(init, run_state, run_config=None):
     """A wandb stand-in whose public API reports the named training run in run_state."""
     module = type(sys)("wandb")
     module.init = init
@@ -246,7 +246,7 @@ def _fake_wandb(init, run_state):
 
         def run(self, path):
             Api.looked_up = path
-            return type("Run", (), {"state": run_state})()
+            return type("Run", (), {"state": run_state, "config": run_config or {}})()
 
     module.Api = Api
     return module
@@ -399,3 +399,30 @@ def test_eval_makes_its_own_run_while_the_training_run_is_still_writing(tmp_path
     assert seen["init"]["name"] == "eval_ckpt"
     assert "id" not in seen["init"]
     assert seen["row"]["eval/math500/pass_at_1"] == 0.5
+
+
+def test_training_run_can_declare_the_namespace_its_eval_points_go_under(tmp_path):
+    """A run whose eval/ keys are unusable (l8bv216kf3 carries misplaced points
+    there) names another namespace in its config; later evals follow it."""
+    args = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-run-id", "l8bv216kf3", "--temperature", "1.0",
+    ])
+    seen = {}
+
+    class FakeRun:
+        def define_metric(self, *a, **k): seen.setdefault("metrics", []).append(a)
+        def log(self, row): seen["row"] = row
+        def finish(self): pass
+
+    def fake_init(**kwargs):
+        seen["init"] = kwargs
+        return FakeRun()
+
+    fake = _fake_wandb(fake_init, run_state="crashed", run_config={"eval_namespace": "mark_eval"})
+    with patch.dict(sys.modules, {"wandb": fake}):
+        oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.7}}}, total_minutes=11527.5)
+
+    assert seen["init"]["id"] == "l8bv216kf3"
+    assert seen["row"]["mark_evalT1/math500/pass_at_1"] == 0.7
+    assert ("mark_evalT1/*",) in seen["metrics"]

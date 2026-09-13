@@ -94,21 +94,26 @@ def eval_run_name(args) -> str:
     return name
 
 
-def metric_prefix(args) -> str:
+def metric_prefix(args, namespace: str = "eval") -> str:
     """Namespace for the scores, so both decode temperatures coexist on one run."""
-    return "eval" if args.temperature == DEFAULT_TEMPERATURE else "evalT1"
+    return namespace if args.temperature == DEFAULT_TEMPERATURE else f"{namespace}T1"
 
 
-def training_run_is_live(wandb, project: str, run_id: str) -> bool:
-    """True while another process may still be writing the run, or when its state
-    cannot be read; resuming a live run from here would interleave two writers."""
+def training_run(wandb, project: str, run_id: str):
+    """The training run as the public API sees it, or None when it cannot be read."""
     try:
         api = wandb.Api()
-        return api.run(f"{api.default_entity}/{project}/{run_id}").state == "running"
+        return api.run(f"{api.default_entity}/{project}/{run_id}")
     except Exception as exc:  # noqa: BLE001 - any lookup failure means "don't touch it"
-        print(f"[offline-eval] could not read state of run {run_id} ({exc!r}); "
+        print(f"[offline-eval] could not read run {run_id} ({exc!r}); "
               "logging to a separate eval run")
-        return True
+        return None
+
+
+def training_run_is_live(run) -> bool:
+    """True while another process may still be writing the run, or when its state
+    cannot be read; resuming a live run from here would interleave two writers."""
+    return run is None or run.state == "running"
 
 
 def log_to_wandb(args, report: dict, total_minutes: float) -> None:
@@ -129,13 +134,16 @@ def log_to_wandb(args, report: dict, total_minutes: float) -> None:
             "benchmarks": args.benchmarks,
         },
     )
-    if args.wandb_run_id and not training_run_is_live(wandb, args.wandb_project, args.wandb_run_id):
+    target = training_run(wandb, args.wandb_project, args.wandb_run_id) if args.wandb_run_id else None
+    # A run can name the namespace its eval points go under (config key eval_namespace).
+    namespace = (target.config.get("eval_namespace") if target is not None else None) or "eval"
+    if args.wandb_run_id and not training_run_is_live(target):
         # One point on the training run's own curve; a run per eval buries the project.
         settings.update(id=args.wandb_run_id, resume="allow")
     else:
         settings.update(name=eval_run_name(args))
     run = wandb.init(**settings)
-    prefix = metric_prefix(args)
+    prefix = metric_prefix(args, namespace)
     # Late logging at the parent's budget position: eval curves share the
     # training runs' x-axis instead of this run's own step counter.
     run.define_metric("train/total_minutes")
