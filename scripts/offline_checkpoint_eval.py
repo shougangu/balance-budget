@@ -2,8 +2,10 @@
 # ABOUTME: generation caps, logging scores to W&B grouped under the parent training run.
 
 import argparse
+import glob
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -116,6 +118,44 @@ def training_run_is_live(run) -> bool:
     return run is None or run.state == "running"
 
 
+def sample_rows(generations_path: str, tokenizer, cap: int) -> list[list]:
+    """One row per sampled response: problem index, sample index, graded correct,
+    response tokens, whether it hit the generation cap, and the prompt's head."""
+    rows = []
+    with open(generations_path) as fh:
+        for problem, line in enumerate(fh):
+            item = json.loads(line)
+            responses = item["responses"]
+            lengths = [len(e.ids) for e in tokenizer.encode_batch(responses)] if responses else []
+            for sample, (length, correct) in enumerate(zip(lengths, item["per_response_correct"])):
+                rows.append([problem, sample, bool(correct), length, length >= cap, item["prompt"][:160]])
+    return rows
+
+
+def eval_outputs_artifact(wandb, args, prefix: str, total_minutes: float):
+    """The report, every benchmark's generations and a per-sample table as one
+    artifact, or None when there is no report on disk to go with the scores."""
+    if not os.path.exists(args.out):
+        return None
+    from tokenizers import Tokenizer
+
+    checkpoint = re.sub(r"[^A-Za-z0-9_.-]", "-", os.path.basename(os.path.normpath(args.checkpoint)))
+    artifact = wandb.Artifact(
+        f"evals-{checkpoint[:100]}-{prefix}", type="eval-outputs",
+        metadata={"checkpoint": args.checkpoint, "total_minutes": total_minutes,
+                  "prefix": prefix, "temperature": args.temperature},
+    )
+    artifact.add_file(args.out, name=f"reports/{os.path.basename(args.out)}")
+    tokenizer = Tokenizer.from_file(os.path.join(args.checkpoint, "tokenizer.json"))
+    columns = ["problem", "sample", "correct", "response_tokens", "hit_cap", "prompt_head"]
+    for path in sorted(glob.glob(f"{os.path.splitext(args.out)[0]}.*.generations.jsonl")):
+        benchmark = os.path.basename(path).split(".")[-3]
+        artifact.add_file(path, name=f"generations/{os.path.basename(path)}")
+        rows = sample_rows(path, tokenizer, cap=args.max_tokens)
+        artifact.add(wandb.Table(columns=columns, data=rows), f"samples_{benchmark}")
+    return artifact
+
+
 def log_to_wandb(args, report: dict, total_minutes: float) -> None:
     import wandb
 
@@ -150,6 +190,9 @@ def log_to_wandb(args, report: dict, total_minutes: float) -> None:
     run.define_metric(f"{prefix}/*", step_metric="train/total_minutes")
     scores = {f"{prefix}/{k[len('eval/'):]}": v for k, v in flatten_report(report).items()}
     run.log({**scores, "train/total_minutes": total_minutes})
+    artifact = eval_outputs_artifact(wandb, args, prefix, total_minutes)
+    if artifact is not None:
+        run.log_artifact(artifact)
     run.finish()
 
 

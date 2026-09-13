@@ -426,3 +426,88 @@ def test_training_run_can_declare_the_namespace_its_eval_points_go_under(tmp_pat
     assert seen["init"]["id"] == "l8bv216kf3"
     assert seen["row"]["mark_evalT1/math500/pass_at_1"] == 0.7
     assert ("mark_evalT1/*",) in seen["metrics"]
+
+
+def _write_tokenizer(checkpoint_dir):
+    """A whitespace word-level tokenizer.json, so response lengths are word counts."""
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    words = ["<unk>", "the", "answer", "is", "4", "5", "Problem"]
+    tokenizer = Tokenizer(models.WordLevel({w: i for i, w in enumerate(words)}, unk_token="<unk>"))
+    tokenizer.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    tokenizer.save(str(checkpoint_dir / "tokenizer.json"))
+
+
+def _write_eval_outputs(checkpoint_dir, out_name="offline_eval_T1.json"):
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    _write_tokenizer(checkpoint_dir)
+    report = checkpoint_dir / out_name
+    report.write_text(json.dumps({"benchmarks": {"math500": {"pass_at_1": 0.5}}}))
+    stem = out_name[:-len(".json")]
+    (checkpoint_dir / f"{stem}.math500.generations.jsonl").write_text(
+        json.dumps({"prompt": "Problem 2+2", "responses": ["the answer is 4", "the answer is 5 5 5"],
+                    "per_response_correct": [True, False]}) + "\n")
+    return report
+
+
+def test_sample_rows_record_each_responses_length_and_whether_it_hit_the_cap(tmp_path):
+    report = _write_eval_outputs(tmp_path)
+    from tokenizers import Tokenizer
+    rows = oce.sample_rows(str(tmp_path / "offline_eval_T1.math500.generations.jsonl"),
+                           Tokenizer.from_file(str(tmp_path / "tokenizer.json")), cap=5)
+    assert report.exists()
+    assert rows == [[0, 0, True, 4, False, "Problem 2+2"], [0, 1, False, 6, True, "Problem 2+2"]]
+
+
+def test_eval_outputs_travel_with_the_scores_as_one_artifact(tmp_path):
+    """The generations behind a score are what you open when a point looks wrong;
+    they go up next to the report, with a per-sample table wandb can filter."""
+    import wandb
+    checkpoint = tmp_path / "llama3-8B_rl-7737m_step-111_abc"
+    _write_eval_outputs(checkpoint)
+    args = oce.parse_args([
+        "--checkpoint", str(checkpoint), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--temperature", "1.0",
+    ])
+    artifact = oce.eval_outputs_artifact(wandb, args, "evalT1", total_minutes=7737.9)
+    assert artifact.type == "eval-outputs"
+    assert artifact.name.startswith("evals-llama3-8B_rl-7737m_step-111_abc-evalT1")
+    assert artifact.metadata["total_minutes"] == 7737.9
+    assert set(artifact.manifest.entries) == {
+        "reports/offline_eval_T1.json",
+        "generations/offline_eval_T1.math500.generations.jsonl",
+        "samples_math500.table.json",
+    }
+
+
+def test_eval_without_a_report_on_disk_uploads_nothing(tmp_path):
+    import wandb
+    args = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B", "--wandb-project", "p",
+    ])
+    assert oce.eval_outputs_artifact(wandb, args, "eval", total_minutes=1.0) is None
+
+
+def test_eval_logs_its_outputs_artifact_onto_the_run_it_scores_into(tmp_path):
+    import wandb
+    checkpoint = tmp_path / "ckpt"
+    _write_eval_outputs(checkpoint, out_name="offline_eval.json")
+    args = oce.parse_args([
+        "--checkpoint", str(checkpoint), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-run-id", "r1",
+    ])
+    seen = {}
+
+    class FakeRun:
+        def define_metric(self, *a, **k): pass
+        def log(self, row): pass
+        def log_artifact(self, artifact): seen["artifact"] = artifact
+        def finish(self): seen["finished_after"] = "artifact" in seen
+
+    fake = _fake_wandb(lambda **kwargs: FakeRun(), run_state="finished")
+    # Artifact and Table are real; their internals import more of wandb by name.
+    fake.__getattr__ = lambda name: getattr(wandb, name)
+    with patch.dict(sys.modules, {"wandb": fake}):
+        oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.5}}}, total_minutes=1.0)
+
+    assert "reports/offline_eval.json" in seen["artifact"].manifest.entries
+    assert seen["finished_after"] is True
