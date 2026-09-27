@@ -563,3 +563,25 @@ def test_eval_logs_its_outputs_artifact_onto_the_run_it_scores_into(tmp_path):
 
     assert "reports/offline_eval.json" in seen["artifact"].manifest.entries
     assert seen["finished_after"] is True
+
+
+def test_resume_reaches_the_calibration_run(tmp_path):
+    args = oce.parse_args(["--checkpoint", str(tmp_path), "--model-family", "llama3-8B",
+                           "--wandb-project", "longcot", "--resume"])
+    assert "--resume" in oce.build_calibration_argv(args, "simple")
+    plain = oce.parse_args(["--checkpoint", str(tmp_path), "--model-family", "llama3-8B",
+                            "--wandb-project", "longcot"])
+    assert "--resume" not in oce.build_calibration_argv(plain, "simple")
+
+
+def test_finished_eval_removes_its_progress_file(tmp_path, monkeypatch):
+    import external_eval_calibration as calibration
+    out = tmp_path / "offline_eval_T1.json"
+    progress = tmp_path / "offline_eval_T1.json.progress.json"
+    progress.write_text("{}")
+    monkeypatch.setattr(calibration, "run", lambda a: {"benchmarks": {"amc": {"pass_at_1": 0.5}}})
+    oce.main(["--checkpoint", str(tmp_path), "--model-family", "llama3-8B", "--wandb-project", "longcot",
+              "--template", "simple",
+              "--total-minutes", "100", "--out", str(out), "--no-wandb", "--resume"])
+    assert json.loads(out.read_text())["benchmarks"]["amc"]["pass_at_1"] == 0.5
+    assert not progress.exists()

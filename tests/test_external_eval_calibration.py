@@ -195,3 +195,30 @@ def test_runner_config_defaults_to_one_gpu():
     args = cal.parse_args(["--model", "m", "--model-family", "llama3-8B", "--out", "o.json"])
     config = cal.build_runner_config(args, "m", adapter_rank=None, chat_template="{{ x }}")
     assert config.tensor_parallel_size == 1
+
+
+def _suite_args(*extra):
+    return cal.parse_args(["--model", "m", "--model-family", "llama3-8B", "--temperature", "1.0",
+                           "--max-tokens", "16384", "--out", "o.json", *extra])
+
+
+def test_progress_round_trips_under_the_same_settings(tmp_path):
+    path = str(tmp_path / "o.json.progress.json")
+    settings = cal.run_settings(_suite_args())
+    cal.save_progress(path, settings, {"amc": {"pass_at_1": 0.7}})
+    assert cal.load_progress(path, settings) == {"amc": {"pass_at_1": 0.7}}
+
+
+def test_progress_from_different_settings_is_ignored(tmp_path):
+    path = str(tmp_path / "o.json.progress.json")
+    cal.save_progress(path, cal.run_settings(_suite_args()), {"amc": {"pass_at_1": 0.7}})
+    other = cal.run_settings(_suite_args("--temperature", "0.5"))
+    assert cal.load_progress(path, other) == {}
+
+
+def test_missing_progress_is_empty(tmp_path):
+    assert cal.load_progress(str(tmp_path / "none.json"), cal.run_settings(_suite_args())) == {}
+
+
+def test_progress_path_sits_next_to_the_report():
+    assert cal.progress_path("/c/offline_eval_T1.json") == "/c/offline_eval_T1.json.progress.json"

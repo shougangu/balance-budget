@@ -85,6 +85,8 @@ def build_calibration_argv(args, template: str) -> list[str]:
         argv.append("--seed-sweep")
     if args.save_generations:
         argv.append("--save-generations")
+    if args.resume:
+        argv.append("--resume")
     return argv
 
 
@@ -237,6 +239,8 @@ def parse_args(argv=None):
                         help="Report path; default <checkpoint>/offline_eval.json, "
                              "offline_eval_T<temperature>.json off the suite's temperature")
     parser.add_argument("--no-wandb", action="store_true")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue a suite an earlier leg of a time-limited chain started.")
     args = parser.parse_args(argv)
     if args.out is None:
         report = "offline_eval.json"
@@ -262,6 +266,10 @@ def main(argv=None):
         json.dump(report, fh, indent=2)
     if not args.no_wandb:
         log_to_wandb(args, report, total_minutes)
+    # Only now is the suite safely recorded; until here a later leg may still need the progress.
+    progress = calibration.progress_path(args.out)
+    if os.path.exists(progress):
+        os.remove(progress)
     return report
 
 

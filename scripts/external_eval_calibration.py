@@ -389,6 +389,35 @@ def resolve_model(model: str, merge_root: str = DEFAULT_MERGE_ROOT):
     return merge_adapter_into_base(_adapter_base_path(parent), parent, merge_dir), model, rank
 
 
+def progress_path(out: str) -> str:
+    """Per-benchmark scores of an unfinished suite, saved next to its report."""
+    return out + ".progress.json"
+
+
+def run_settings(args) -> dict:
+    """Everything a saved benchmark score depends on; progress is reused only under identical settings."""
+    return {key: getattr(args, key) for key in (
+        "model", "model_family", "template", "prompt_style", "temperature", "top_p", "top_k",
+        "max_tokens", "max_model_len", "n_samples", "amc_n_samples", "aime_n_samples",
+        "gsm8k_n_samples", "ifbench_n_samples", "seed_sweep", "seed_base", "num_prompts", "k_values")}
+
+
+def load_progress(path: str, settings: dict) -> dict:
+    """Benchmark scores an earlier leg saved under the same settings, else nothing."""
+    if not os.path.exists(path):
+        return {}
+    with open(path) as fh:
+        saved = json.load(fh)
+    return saved["benchmarks"] if saved.get("settings") == settings else {}
+
+
+def save_progress(path: str, settings: dict, benchmarks: dict) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump({"settings": settings, "benchmarks": benchmarks}, fh, indent=2)
+    os.replace(tmp, path)
+
+
 def build_runner_config(args, model_path: str, adapter_rank, chat_template: str):
     """One vLLM engine for the whole suite, sharded across --tensor-parallel-size GPUs."""
     from tuning.training.passk.runners import RunnerConfig
@@ -434,6 +463,11 @@ def run(args):
         strategies.append(remap_strategy_prompts(strategy, args.prompt_style))
 
     runner_config = build_runner_config(args, model_path, adapter_rank, chat_template)
+    settings = run_settings(args)
+    done = load_progress(progress_path(args.out), settings) if args.resume else {}
+    if done:
+        print(f"[calibration] resuming: {sorted(done)} already scored by an earlier leg", flush=True)
+    todo = [strategy for strategy in strategies if strategy.id not in done]
 
     sample_messages = strategies[0].get_test_messages()[0]
     rendered = tokenizer.apply_chat_template(
@@ -450,9 +484,9 @@ def run(args):
     print(f"[calibration] sample rendered prompt:\n{rendered}")
     print("=" * 70, flush=True)
 
-    llm = _make_llm(runner_config, model_path=model_path, enable_lora=adapter_path is not None)
+    llm = _make_llm(runner_config, model_path=model_path, enable_lora=adapter_path is not None) if todo else None
     lora_request = None
-    if adapter_path:
+    if adapter_path and todo:
         from vllm.lora.request import LoRARequest
         lora_request = LoRARequest(lora_name="adapter", lora_int_id=1, lora_path=adapter_path)
     report = {
@@ -474,7 +508,7 @@ def run(args):
         "seed_base": args.seed_base if args.seed_sweep else None,
         "sample_prompt": rendered,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "benchmarks": {},
+        "benchmarks": {strategy.id: done[strategy.id] for strategy in strategies if strategy.id in done},
     }
 
     def generate(strategy, n, seed):
@@ -496,7 +530,7 @@ def run(args):
         )
 
     try:
-        for strategy in strategies:
+        for strategy in todo:
             if args.seed_sweep:
                 passes = [
                     VLLMRunner._format_outputs(
@@ -523,12 +557,15 @@ def run(args):
                     for item in results:
                         fh.write(json.dumps(item) + "\n")
                 print(f"[calibration] generations -> {os.path.abspath(gen_path)}")
+            if args.resume:
+                save_progress(progress_path(args.out), settings, report["benchmarks"])
     finally:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         with open(args.out, "w") as fh:
             json.dump(report, fh, indent=2)
         print(f"\n[calibration] report -> {os.path.abspath(args.out)}")
-        _cleanup_llm(llm)
+        if llm is not None:
+            _cleanup_llm(llm)
 
     return report
 
@@ -577,6 +614,9 @@ def parse_args(argv=None):
                         help="Base+SFT-parent merged weights for a GRPO adapter are written "
                              "to <merge-root>/<parent dir name> and reused if already there.")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--resume", action="store_true",
+                        help="Save each benchmark's scores as it finishes and skip the ones an earlier "
+                             "leg already saved under identical settings.")
     args = parser.parse_args(argv)
     if args.gsm8k_n_samples is None:
         args.gsm8k_n_samples = args.n_samples
