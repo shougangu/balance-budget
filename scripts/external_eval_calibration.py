@@ -389,13 +389,30 @@ def resolve_model(model: str, merge_root: str = DEFAULT_MERGE_ROOT):
     return merge_adapter_into_base(_adapter_base_path(parent), parent, merge_dir), model, rank
 
 
+def build_runner_config(args, model_path: str, adapter_rank, chat_template: str):
+    """One vLLM engine for the whole suite, sharded across --tensor-parallel-size GPUs."""
+    from tuning.training.passk.runners import RunnerConfig
+
+    return RunnerConfig(
+        base_model_hf=model_path,
+        vllm_gpu_memory_utilization=args.gpu_memory_utilization,
+        lora_max_rank=adapter_rank or 32,
+        chat_template=chat_template,
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
+        available_gpus=[],
+        num_inference_gpus=1,
+        max_model_len=args.max_model_len,
+        tensor_parallel_size=args.tensor_parallel_size,
+    )
+
+
 def run(args):
     from transformers import AutoTokenizer
     from vllm import SamplingParams
 
     from tuning.inference.config_inference import VLLMSamplingParamsConfig
     from tuning.training.passk.runners import (
-        RunnerConfig,
         VLLMRunner,
         _cleanup_llm,
         _make_llm,
@@ -416,17 +433,7 @@ def run(args):
         )
         strategies.append(remap_strategy_prompts(strategy, args.prompt_style))
 
-    runner_config = RunnerConfig(
-        base_model_hf=model_path,
-        vllm_gpu_memory_utilization=args.gpu_memory_utilization,
-        lora_max_rank=adapter_rank or 32,
-        chat_template=chat_template,
-        temperature=args.temperature,
-        max_tokens=args.max_tokens,
-        available_gpus=[],
-        num_inference_gpus=args.tensor_parallel_size,
-        max_model_len=args.max_model_len,
-    )
+    runner_config = build_runner_config(args, model_path, adapter_rank, chat_template)
 
     sample_messages = strategies[0].get_test_messages()[0]
     rendered = tokenizer.apply_chat_template(

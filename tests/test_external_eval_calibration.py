@@ -181,3 +181,17 @@ def test_majority_vote_grades_the_winner_with_the_accept_either_verifier():
     # The numeric path reads the 7 out of this box; math-verify alone rejects the \text{}.
     results = [{"prompt": "p", "responses": [r"so \\boxed{\\text{7 apples}}"] * 2}]
     assert cal.majority_vote_scores(results, {"p": "7"}, k_values=[2]) == {"maj_at_2": 1.0}
+
+
+def test_runner_config_shards_one_engine_across_the_tensor_parallel_gpus():
+    args = cal.parse_args(["--model", "m", "--model-family", "llama3-8B",
+                           "--tensor-parallel-size", "2", "--out", "o.json"])
+    config = cal.build_runner_config(args, "m", adapter_rank=None, chat_template="{{ x }}")
+    assert config.tensor_parallel_size == 2
+    assert config.num_inference_gpus == 1
+
+
+def test_runner_config_defaults_to_one_gpu():
+    args = cal.parse_args(["--model", "m", "--model-family", "llama3-8B", "--out", "o.json"])
+    config = cal.build_runner_config(args, "m", adapter_rank=None, chat_template="{{ x }}")
+    assert config.tensor_parallel_size == 1

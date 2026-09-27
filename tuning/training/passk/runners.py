@@ -26,6 +26,7 @@ class RunnerConfig:
     available_gpus: List[str]
     num_inference_gpus: int
     max_model_len: int = DEFAULT_VLLM_MAX_MODEL_LEN
+    tensor_parallel_size: int = 1  # GPUs one vLLM engine shards the model across
 
 
 def _resolve_checkpoint(base_model_hf: str, checkpoint_path: Optional[str]):
@@ -442,8 +443,9 @@ class ServerVLLMRunner(VLLMRunner):
 def _make_llm(config: RunnerConfig, model_path: Optional[str] = None, enable_lora: bool = True):
     """Construct a vLLM LLM serving model_path (default: the base model).
 
-    enforce_eager=True is required: CUDA-graph capture is incompatible with dynamic
-    LoRA adapter swapping. Full-model checkpoints disable LoRA support entirely.
+    enforce_eager=True is required with LoRA: CUDA-graph capture is incompatible with
+    dynamic LoRA adapter swapping. Full-model checkpoints disable LoRA support entirely
+    and capture CUDA graphs, as the verl rollout engine does.
     """
     from vllm import LLM
     lora_kwargs = {}
@@ -457,8 +459,9 @@ def _make_llm(config: RunnerConfig, model_path: Optional[str] = None, enable_lor
         model=model_path or config.base_model_hf,
         gpu_memory_utilization=config.vllm_gpu_memory_utilization,
         max_model_len=config.max_model_len,
+        tensor_parallel_size=config.tensor_parallel_size,
         trust_remote_code=True,
-        enforce_eager=True,
+        enforce_eager=enable_lora,
         **lora_kwargs,
     )
 

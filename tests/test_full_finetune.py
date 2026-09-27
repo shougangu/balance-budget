@@ -241,6 +241,44 @@ def test_make_llm_default_serves_base_with_lora():
     assert kwargs["enable_lora"] is True
 
 
+def test_make_llm_serves_one_gpu_by_default():
+    import vllm
+    from tuning.training.passk.runners import _make_llm
+
+    vllm.LLM.reset_mock()
+    _make_llm(_runner_config())
+    assert vllm.LLM.call_args.kwargs["tensor_parallel_size"] == 1
+
+
+def test_make_llm_shards_across_tensor_parallel_gpus(tmp_path):
+    import dataclasses
+    import vllm
+    from tuning.training.passk.runners import _make_llm
+
+    vllm.LLM.reset_mock()
+    config = dataclasses.replace(_runner_config(), tensor_parallel_size=2)
+    _make_llm(config, model_path=str(tmp_path), enable_lora=False)
+    assert vllm.LLM.call_args.kwargs["tensor_parallel_size"] == 2
+
+
+def test_make_llm_captures_cuda_graphs_for_a_full_checkpoint(tmp_path):
+    import vllm
+    from tuning.training.passk.runners import _make_llm
+
+    vllm.LLM.reset_mock()
+    _make_llm(_runner_config(), model_path=str(tmp_path), enable_lora=False)
+    assert vllm.LLM.call_args.kwargs["enforce_eager"] is False
+
+
+def test_make_llm_stays_eager_when_swapping_lora_adapters():
+    import vllm
+    from tuning.training.passk.runners import _make_llm
+
+    vllm.LLM.reset_mock()
+    _make_llm(_runner_config())
+    assert vllm.LLM.call_args.kwargs["enforce_eager"] is True
+
+
 def test_persistent_runner_rejects_full_checkpoint(tmp_path):
     from tuning.training.passk.runners import PersistentVLLMRunner
 
