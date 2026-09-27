@@ -159,29 +159,31 @@ def eval_outputs_artifact(wandb, args, prefix: str, total_minutes: float):
 def log_to_wandb(args, report: dict, total_minutes: float) -> None:
     import wandb
 
-    settings = dict(
-        project=args.wandb_project,
-        group=args.wandb_group,
-        job_type="offline-eval",
-        tags=["offline-eval"],
-        config={
-            "checkpoint_path": args.checkpoint,
-            "sft_wandb_run_id": args.wandb_group,
-            "total_minutes": total_minutes,
-            "model_family": args.model_family,
-            "max_tokens": args.max_tokens,
-            "temperature": args.temperature,
-            "benchmarks": args.benchmarks,
-        },
-    )
+    settings = dict(project=args.wandb_project)
     target = training_run(wandb, args.wandb_project, args.wandb_run_id) if args.wandb_run_id else None
     # A run can name the namespace its eval points go under (config key eval_namespace).
     namespace = (target.config.get("eval_namespace") if target is not None else None) or "eval"
     if args.wandb_run_id and not training_run_is_live(target):
         # One point on the training run's own curve; a run per eval buries the project.
+        # Only the id: wandb would replace the run's tags and merge this eval's settings
+        # (temperature, total_minutes) into the training run's config.
         settings.update(id=args.wandb_run_id, resume="allow")
     else:
-        settings.update(name=eval_run_name(args))
+        settings.update(
+            name=eval_run_name(args),
+            group=args.wandb_group,
+            job_type="offline-eval",
+            tags=["offline-eval"],
+            config={
+                "checkpoint_path": args.checkpoint,
+                "sft_wandb_run_id": args.wandb_group,
+                "total_minutes": total_minutes,
+                "model_family": args.model_family,
+                "max_tokens": args.max_tokens,
+                "temperature": args.temperature,
+                "benchmarks": args.benchmarks,
+            },
+        )
     run = wandb.init(**settings)
     prefix = metric_prefix(args, namespace)
     # Late logging at the parent's budget position: eval curves share the

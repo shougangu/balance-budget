@@ -282,6 +282,58 @@ def test_eval_logs_into_the_training_run_when_one_is_named(tmp_path):
     assert seen["finished"] is True
 
 
+def test_eval_leaves_the_training_runs_own_metadata_alone(tmp_path):
+    """Resuming with job_type/tags/group/config rewrites the training run: wandb
+    replaces its tags and merges the eval's temperature into its config."""
+    args = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-run-id", "tfusjukd",
+        "--wandb-group", "l8bv216kf3", "--temperature", "0.5",
+    ])
+    seen = {}
+
+    class FakeRun:
+        def define_metric(self, *a, **k): pass
+        def log(self, row): pass
+        def finish(self): pass
+
+    def fake_init(**kwargs):
+        seen["init"] = kwargs
+        return FakeRun()
+
+    with patch.dict(sys.modules, {"wandb": _fake_wandb(fake_init, run_state="finished")}):
+        oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.5}}}, total_minutes=3914.3)
+
+    assert seen["init"]["id"] == "tfusjukd"
+    for key in ("job_type", "tags", "group", "config"):
+        assert key not in seen["init"], key
+
+
+def test_a_standalone_eval_run_carries_its_own_metadata(tmp_path):
+    args = oce.parse_args([
+        "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
+        "--wandb-project", "longcot", "--wandb-group", "l8bv216kf3",
+    ])
+    seen = {}
+
+    class FakeRun:
+        def define_metric(self, *a, **k): pass
+        def log(self, row): pass
+        def finish(self): pass
+
+    def fake_init(**kwargs):
+        seen["init"] = kwargs
+        return FakeRun()
+
+    with patch.dict(sys.modules, {"wandb": _fake_wandb(fake_init, run_state="finished")}):
+        oce.log_to_wandb(args, {"benchmarks": {"math500": {"pass_at_1": 0.5}}}, total_minutes=100.0)
+
+    assert seen["init"]["job_type"] == "offline-eval"
+    assert seen["init"]["tags"] == ["offline-eval"]
+    assert seen["init"]["group"] == "l8bv216kf3"
+    assert seen["init"]["config"]["temperature"] == args.temperature
+
+
 def test_eval_still_makes_its_own_run_when_no_training_run_is_named(tmp_path):
     args = oce.parse_args([
         "--checkpoint", str(tmp_path / "ckpt"), "--model-family", "llama3-8B",
