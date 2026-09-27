@@ -585,3 +585,23 @@ def test_finished_eval_removes_its_progress_file(tmp_path, monkeypatch):
               "--total-minutes", "100", "--out", str(out), "--no-wandb", "--resume"])
     assert json.loads(out.read_text())["benchmarks"]["amc"]["pass_at_1"] == 0.5
     assert not progress.exists()
+
+
+def test_legs_chain_resuming_evals_that_run_only_if_the_previous_leg_did_not_finish(tmp_path, capsys):
+    real = tmp_path / "ckpt_a"
+    real.mkdir()
+    metadata_file = _metadata_file(tmp_path, [{"checkpoint_path": str(real), "total_minutes": 960.0}])
+    args = soe.parse_args(["--metadata-files", metadata_file, "--model-family", "llama3-8B",
+                           "--wandb-project", "longcot", "--time", "03:00:00", "--legs", "3"])
+    with patch.object(soe.subprocess, "run") as run:
+        run.side_effect = [type("R", (), {"stdout": f"{j}\n"})() for j in (101, 102, 103)]
+        soe.scan_once(args)
+
+    commands = [c.args[0] for c in run.call_args_list]
+    assert len(commands) == 3
+    assert all("--parsable" in c and "--resume" in c for c in commands)
+    assert not any(a.startswith("--dependency") for a in commands[0])
+    assert "--dependency=afternotok:101" in commands[1] and "--kill-on-invalid-dep=yes" in commands[1]
+    assert "--dependency=afternotok:102" in commands[2]
+    assert "Submitted batch job 101 chain 101 102 103" in capsys.readouterr().out
+    assert json.loads(open(metadata_file).readline())["eval_submitted"] is True

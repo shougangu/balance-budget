@@ -33,11 +33,11 @@ def pending_rows(metadata_file: str) -> list[dict]:
 
 
 def submit_eval(metadata_file: str, row: dict, args) -> str:
-    """sbatch one offline eval for the row, then flag it eval_submitted."""
-    command = ["sbatch", f"--gres={args.gres}", f"--time={args.time}"]
+    """sbatch one offline eval for the row (a chain of --legs resuming jobs), then flag it eval_submitted."""
+    sbatch = ["sbatch", f"--gres={args.gres}", f"--time={args.time}"]
     if args.partition:
-        command.append(f"--partition={args.partition}")
-    command += [
+        sbatch.append(f"--partition={args.partition}")
+    command = [
         args.sbatch_script,
         "--checkpoint", row["checkpoint_path"],
         "--model-family", args.model_family,
@@ -55,10 +55,22 @@ def submit_eval(metadata_file: str, row: dict, args) -> str:
     if args.tensor_parallel_size:
         command += ["--tensor-parallel-size", str(args.tensor_parallel_size)]
     command += args.extra_eval_args
-    output = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    if args.legs == 1:
+        output = subprocess.run(sbatch + command, check=True, capture_output=True, text=True).stdout
+        mark_eval_submitted(metadata_file, row["checkpoint_path"])
+        print(f"[submit-offline-evals] {row['checkpoint_path']} -> {output.strip()}")
+        return output
+    # Leg n+1 runs only if leg n ended unfinished (time limit, preemption) and resumes its saved progress.
+    ids, dependency = [], []
+    for _ in range(args.legs):
+        output = subprocess.run(sbatch + ["--parsable"] + dependency + command + ["--resume"],
+                                check=True, capture_output=True, text=True).stdout
+        ids.append(output.strip().split(";")[0])
+        dependency = [f"--dependency=afternotok:{ids[-1]}", "--kill-on-invalid-dep=yes"]
     mark_eval_submitted(metadata_file, row["checkpoint_path"])
-    print(f"[submit-offline-evals] {row['checkpoint_path']} -> {output.strip()}")
-    return output
+    line = f"Submitted batch job {ids[0]} chain {' '.join(ids)}"
+    print(f"[submit-offline-evals] {row['checkpoint_path']} -> {line}")
+    return line
 
 
 def scan_once(args) -> int:
@@ -83,6 +95,8 @@ def parse_args(argv=None):
     parser.add_argument("--partition", default=None,
                         help="Override the sbatch script's partition list")
     parser.add_argument("--tensor-parallel-size", type=int, default=None)
+    parser.add_argument("--legs", type=int, default=1,
+                        help="Submit each eval as this many chained, resuming jobs of --time each")
     parser.add_argument("--sbatch-script", default=OFFLINE_EVAL_SBATCH)
     parser.add_argument("--interval", type=int, default=None,
                         help="Seconds between scans; default is a single pass")
