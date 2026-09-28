@@ -3,6 +3,8 @@
 
 import argparse
 import os
+import secrets
+import string
 import sys
 
 from tuning.config import ROOT_DIR
@@ -11,6 +13,30 @@ from tuning.training.pipeline.checkpoint_metadata import claim_checkpoint, mark_
 # verl's resumable tree (sharded fp32 weights + optimizer + hf export, ~130 GB per
 # save at 8B) sits beside the repo on the same filesystem, never on purged scratch.
 DEFAULT_CHECKPOINT_ROOT = os.path.join(os.path.dirname(os.path.dirname(ROOT_DIR)), "verl_ckpts")
+
+
+WANDB_RUN_ID_FILE = "wandb_run_id"
+
+
+def join_cell_wandb_run(checkpoint_dir, environ=os.environ):
+    """Point this leg's W&B logging at the grid cell's one run and return its id.
+
+    verl opens a run per launch, so without this every 12 h leg of a cell became its own run. The id is kept in the
+    cell's checkpoint tree, which resume reads and hedge copies carry to other clusters: the first leg creates it,
+    later legs rejoin it. verl's tracker reads WANDB_RUN_ID and WANDB_RESUME from the environment.
+    """
+    path = os.path.join(checkpoint_dir, WANDB_RUN_ID_FILE)
+    if os.path.exists(path):
+        with open(path) as fh:
+            run_id = fh.read().strip()
+    else:
+        run_id = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(8))
+        os.makedirs(checkpoint_dir, exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(run_id + "\n")
+    environ["WANDB_RUN_ID"] = run_id
+    environ["WANDB_RESUME"] = "allow"
+    return run_id
 
 
 def bank_marks(sft_total_minutes, budget_minutes, bank_at):
@@ -120,6 +146,8 @@ def main(argv=None):
         return
 
     config = build_config(args, row)
+    run_id = join_cell_wandb_run(config.trainer.default_local_dir)
+    print(f"[run_verl_grpo] W&B run for this cell: {run_id}")
 
     from verl.trainer.main_ppo import run_ppo
     if args.trainer_impl == "v1":

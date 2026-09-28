@@ -305,3 +305,60 @@ def test_build_config_applies_dotlist_overrides_after_the_yaml(tmp_path):
 
     with pytest.raises(ConfigKeyError):
         build_config(parse_args(base + ["--override", "actor_rollout_ref.actor.optim.lrr=1e-6"]), row)
+
+
+def test_first_leg_of_a_cell_creates_its_wandb_run_id(tmp_path):
+    """Every leg of one grid cell logs to one W&B run; the id lives in the cell's checkpoint tree."""
+    from tuning.verl.run_verl_grpo import join_cell_wandb_run
+
+    env = {}
+    run_id = join_cell_wandb_run(str(tmp_path / "cell"), env)
+    import re
+    assert re.fullmatch(r"[a-z0-9]{8}", run_id), run_id
+    assert (tmp_path / "cell" / "wandb_run_id").read_text().strip() == run_id
+    assert env == {"WANDB_RUN_ID": run_id, "WANDB_RESUME": "allow"}
+
+
+def test_a_resumed_leg_rejoins_the_cells_run(tmp_path):
+    from tuning.verl.run_verl_grpo import join_cell_wandb_run
+
+    first = join_cell_wandb_run(str(tmp_path), {})
+    env = {}
+    assert join_cell_wandb_run(str(tmp_path), env) == first
+    assert env["WANDB_RUN_ID"] == first and env["WANDB_RESUME"] == "allow"
+
+
+def test_a_seeded_run_id_is_continued(tmp_path):
+    """A checkpoint tree seeded with an existing run's id (a merged run) continues that run."""
+    from tuning.verl.run_verl_grpo import join_cell_wandb_run
+
+    (tmp_path / "wandb_run_id").write_text("i05tqica\n")
+    env = {}
+    assert join_cell_wandb_run(str(tmp_path), env) == "i05tqica"
+    assert env["WANDB_RUN_ID"] == "i05tqica"
+
+
+def test_main_joins_the_cells_run_before_verl_starts(tmp_path, monkeypatch):
+    import sys
+    import types
+    import tuning.verl.run_verl_grpo as entry
+
+    metadata_file = _metadata_file(tmp_path, {"checkpoint_path": "/ckpt/a", "total_minutes": 960.0})
+    ckpt_dir = tmp_path / "verl_ckpts" / "cell"
+    config = types.SimpleNamespace(trainer=types.SimpleNamespace(default_local_dir=str(ckpt_dir)))
+    seen = {}
+
+    def fake_run_ppo(cfg, task_runner_class=None):
+        seen["run_id"] = entry.os.environ.get("WANDB_RUN_ID")
+        seen["resume"] = entry.os.environ.get("WANDB_RESUME")
+
+    monkeypatch.delenv("WANDB_RUN_ID", raising=False)
+    monkeypatch.delenv("WANDB_RESUME", raising=False)
+    for package in ("verl", "verl.trainer"):
+        monkeypatch.setitem(sys.modules, package, types.ModuleType(package))
+    monkeypatch.setitem(sys.modules, "verl.trainer.main_ppo", types.SimpleNamespace(run_ppo=fake_run_ppo))
+    monkeypatch.setitem(sys.modules, "tuning.verl.budget_trainer_v1", types.SimpleNamespace(BudgetTaskRunnerV1=object))
+    with patch.object(entry, "build_config", return_value=config):
+        entry.main(_entry_argv(metadata_file, "/ckpt/a"))
+    assert seen["run_id"] == (ckpt_dir / "wandb_run_id").read_text().strip()
+    assert seen["resume"] == "allow"
