@@ -60,13 +60,15 @@ def submit_eval(metadata_file: str, row: dict, args) -> str:
         mark_eval_submitted(metadata_file, row["checkpoint_path"])
         print(f"[submit-offline-evals] {row['checkpoint_path']} -> {output.strip()}")
         return output
-    # Leg n+1 runs only if leg n ended unfinished (time limit, preemption) and resumes its saved progress.
+    # Leg n+1 runs only if every earlier leg ended unfinished (time limit, preemption) and resumes the saved
+    # progress. Naming only leg n is not enough: when leg 1 finishes, leg 2 is cancelled as never runnable, and a
+    # cancelled leg counts as not ok, so leg 3 would rerun the whole suite.
     ids, dependency = [], []
     for _ in range(args.legs):
         output = subprocess.run(sbatch + ["--parsable"] + dependency + command + ["--resume"],
                                 check=True, capture_output=True, text=True).stdout
         ids.append(output.strip().split(";")[0])
-        dependency = [f"--dependency=afternotok:{ids[-1]}", "--kill-on-invalid-dep=yes"]
+        dependency = [f"--dependency=afternotok:{':'.join(ids)}", "--kill-on-invalid-dep=yes"]
     mark_eval_submitted(metadata_file, row["checkpoint_path"])
     line = f"Submitted batch job {ids[0]} chain {' '.join(ids)}"
     print(f"[submit-offline-evals] {row['checkpoint_path']} -> {line}")

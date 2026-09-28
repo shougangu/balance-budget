@@ -602,6 +602,8 @@ def test_legs_chain_resuming_evals_that_run_only_if_the_previous_leg_did_not_fin
     assert all("--parsable" in c and "--resume" in c for c in commands)
     assert not any(a.startswith("--dependency") for a in commands[0])
     assert "--dependency=afternotok:101" in commands[1] and "--kill-on-invalid-dep=yes" in commands[1]
-    assert "--dependency=afternotok:102" in commands[2]
+    # Leg 3 waits for legs 1 and 2 both to end unfinished. With only leg 2 named, a leg 1 that finishes gets leg 2
+    # cancelled, a cancelled leg counts as not ok, and leg 3 reruns the whole suite.
+    assert "--dependency=afternotok:101:102" in commands[2]
     assert "Submitted batch job 101 chain 101 102 103" in capsys.readouterr().out
     assert json.loads(open(metadata_file).readline())["eval_submitted"] is True
