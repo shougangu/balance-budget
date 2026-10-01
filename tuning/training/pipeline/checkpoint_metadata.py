@@ -1,8 +1,13 @@
 # ABOUTME: JSONL helpers for SFT-checkpoint metadata: claim, complete, list, parse-from-stdout.
 # ABOUTME: Pure I/O — no torch/wandb dependencies.
 
+import contextlib
+import fcntl
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -55,21 +60,48 @@ def next_checkpoint(metadata_file):
     return None
 
 
+@contextlib.contextmanager
+def _locked(metadata_file):
+    """Hold an exclusive lock on the metadata file's sidecar lock file, so that concurrent writers
+    (training jobs banking rows, eval submitters flagging them) take turns."""
+    with open(f"{metadata_file}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _rewrite(metadata_file, rows):
+    """Write all rows to a temporary file beside the metadata file, then swap it in, so readers and
+    a writer that dies mid-write never leave the file empty or half-written."""
+    directory = os.path.dirname(os.path.abspath(metadata_file))
+    fd, staged = tempfile.mkstemp(dir=directory, prefix=".metadata-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            for row in rows:
+                f.write(json.dumps(row) + "\n")
+        shutil.copymode(metadata_file, staged)
+        os.replace(staged, metadata_file)
+    except BaseException:
+        os.unlink(staged)
+        raise
+
+
 def _update_row(metadata_file, predicate, updates):
     """Find first row matching predicate, apply updates dict, rewrite file.
 
     Returns the updated row, or None if no row matched.
     """
-    with open(metadata_file) as f:
-        rows = [json.loads(line) for line in f if line.strip()]
-    target = None
-    for row in rows:
-        if target is None and predicate(row):
-            row.update(updates)
-            target = row
-    with open(metadata_file, "w") as f:
+    with _locked(metadata_file):
+        with open(metadata_file) as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+        target = None
         for row in rows:
-            f.write(json.dumps(row) + "\n")
+            if target is None and predicate(row):
+                row.update(updates)
+                target = row
+        _rewrite(metadata_file, rows)
     return target
 
 
@@ -85,8 +117,7 @@ def _claim_row(metadata_file, predicate):
 def claim_next_checkpoint(metadata_file):
     """Pick the next unclaimed+uncompleted checkpoint and mark it claimed.
 
-    No file locking: race window is near-simultaneous sbatch starts; worst case
-    is one checkpoint trained twice. Fine for our use case.
+    Writers hold the file's lock, so two claims never interleave.
     """
     return _claim_row(
         metadata_file,
@@ -142,7 +173,7 @@ def append_metadata_row(metadata_file, row):
     Every writer must come through here: a pretty-printed (multi-line) row makes
     _update_row fail mid-rewrite and destroy the file.
     """
-    with open(metadata_file, "a") as f:
+    with _locked(metadata_file), open(metadata_file, "a") as f:
         f.write(json.dumps(row) + "\n")
 
 
