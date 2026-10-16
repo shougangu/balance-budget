@@ -61,3 +61,58 @@ def test_hard_math_eval_strategies_delegate_to_their_datasets():
             result = cls.load_test_dataset(object.__new__(cls), num_prompts=7)
         assert result is fake
         assert getter.call_args.kwargs["num_prompts"] == 7
+
+
+def test_hmmt_feb26_dataset_format():
+    from tuning.data.test_dataset import get_hmmt_feb26_test_dataset
+    with patch("datasets.load_dataset", return_value=_fake_rows()) as load:
+        dataset = get_hmmt_feb26_test_dataset()
+    assert load.call_args.args[0] == "MathArena/hmmt_feb_2026"
+    _check_boxed_format(dataset)
+
+
+def test_hmmt_nov25_dataset_format():
+    from tuning.data.test_dataset import get_hmmt_nov25_test_dataset
+    with patch("datasets.load_dataset", return_value=_fake_rows()) as load:
+        dataset = get_hmmt_nov25_test_dataset()
+    assert load.call_args.args[0] == "MathArena/hmmt_nov_2025"
+    _check_boxed_format(dataset)
+
+
+def test_beyond_aime_dataset_format():
+    from tuning.data.test_dataset import get_beyond_aime_test_dataset
+    with patch("datasets.load_dataset", return_value=_fake_rows()) as load:
+        dataset = get_beyond_aime_test_dataset()
+    assert load.call_args.args[0] == "ByteDance-Seed/BeyondAIME"
+    assert load.call_args.kwargs["split"] == "test"
+    _check_boxed_format(dataset)
+
+
+def test_imo_answerbench_dataset_format():
+    from tuning.data.test_dataset import get_imo_answerbench_test_dataset
+    rows = Dataset.from_dict({
+        "Problem": ["Compute 1+1.", "Compute 2+2."],
+        "Short Answer": ["2", "4"],
+    })
+    with patch("datasets.load_dataset", return_value=rows) as load:
+        dataset = get_imo_answerbench_test_dataset()
+    assert load.call_args.args[0] == "Hwilner/imo-answerbench"
+    _check_boxed_format(dataset)
+
+
+def test_unsaturated_math_eval_strategies_delegate_to_their_datasets():
+    import tuning.training.eval_strategy as es
+    fake = object()
+    cases = [
+        ("HMMTFeb26EvalStrategy", "get_hmmt_feb26_test_dataset", "hmmt_feb26"),
+        ("HMMTNov25EvalStrategy", "get_hmmt_nov25_test_dataset", "hmmt_nov25"),
+        ("BeyondAIMEEvalStrategy", "get_beyond_aime_test_dataset", "beyond_aime"),
+        ("IMOAnswerBenchEvalStrategy", "get_imo_answerbench_test_dataset", "imo_answerbench"),
+    ]
+    for cls_name, getter_name, benchmark in cases:
+        cls = getattr(es, cls_name)
+        assert cls.benchmark == benchmark
+        with patch.object(es, getter_name, return_value=fake) as getter:
+            result = cls.load_test_dataset(object.__new__(cls), num_prompts=7)
+        assert result is fake
+        assert getter.call_args.kwargs["num_prompts"] == 7

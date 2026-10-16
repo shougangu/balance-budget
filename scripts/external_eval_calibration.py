@@ -55,10 +55,11 @@ _GSM8K_PREFIX = GSM8K_STRING.split("{question}")[0]
 _GSM8K_SUFFIX = GSM8K_STRING.split("{question}")[1]
 
 MATH_BENCHMARKS = ("math500", "math", "amc", "aime24", "aime25", "aime26",
-                   "hmmt_feb25", "olympiadbench", "gsm8k")
+                   "hmmt_feb25", "hmmt_feb26", "hmmt_nov25", "beyond_aime", "imo_answerbench",
+                   "olympiadbench", "gsm8k")
 
 # 30-problem competition sets need heavy sampling for a usable pass@1 SE.
-AIME_SIZED_BENCHMARKS = ("aime24", "aime25", "aime26", "hmmt_feb25")
+AIME_SIZED_BENCHMARKS = ("aime24", "aime25", "aime26", "hmmt_feb25", "hmmt_feb26", "hmmt_nov25")
 
 # Merged SFT-parent weights (~16 GB per parent) are cached under here, one dir
 # per parent, and shared by every arm that serves a child of that parent.
@@ -122,8 +123,12 @@ def build_strategy(benchmark: str, n_samples: int, k_values: list[int], num_prom
         AIME25EvalStrategy,
         AIME26EvalStrategy,
         AMCEvalStrategy,
+        BeyondAIMEEvalStrategy,
         GSM8KEvalStrategy,
         HMMTFeb25EvalStrategy,
+        HMMTFeb26EvalStrategy,
+        HMMTNov25EvalStrategy,
+        IMOAnswerBenchEvalStrategy,
         IFBenchStrategy,
         IFEvalStrategy,
         MATH500EvalStrategy,
@@ -143,6 +148,14 @@ def build_strategy(benchmark: str, n_samples: int, k_values: list[int], num_prom
         return AIME26EvalStrategy(k_values=k_values, n_samples=n_samples, num_prompts=num_prompts)
     if benchmark == "hmmt_feb25":
         return HMMTFeb25EvalStrategy(k_values=k_values, n_samples=n_samples, num_prompts=num_prompts)
+    if benchmark == "hmmt_feb26":
+        return HMMTFeb26EvalStrategy(k_values=k_values, n_samples=n_samples, num_prompts=num_prompts)
+    if benchmark == "hmmt_nov25":
+        return HMMTNov25EvalStrategy(k_values=k_values, n_samples=n_samples, num_prompts=num_prompts)
+    if benchmark == "beyond_aime":
+        return BeyondAIMEEvalStrategy(k_values=k_values, n_samples=n_samples, num_prompts=num_prompts)
+    if benchmark == "imo_answerbench":
+        return IMOAnswerBenchEvalStrategy(k_values=k_values, n_samples=n_samples, num_prompts=num_prompts)
     if benchmark == "olympiadbench":
         return OlympiadBenchEvalStrategy(k_values=k_values, n_samples=n_samples, num_prompts=num_prompts)
     if benchmark == "gsm8k":

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Dict, Optional
 
 from instruction_following_eval import evaluation_lib
-from tuning.data.test_dataset import get_ifeval_test_dataset, get_gsm8k_test_dataset, get_math500_test_dataset, get_amc_test_dataset, get_ifbench_test_dataset, get_math_test_dataset, get_aime24_test_dataset, get_aime25_test_dataset, get_aime26_test_dataset, get_hmmt_feb25_test_dataset, get_olympiadbench_test_dataset
+from tuning.data.test_dataset import get_ifeval_test_dataset, get_gsm8k_test_dataset, get_math500_test_dataset, get_amc_test_dataset, get_ifbench_test_dataset, get_math_test_dataset, get_aime24_test_dataset, get_aime25_test_dataset, get_aime26_test_dataset, get_hmmt_feb25_test_dataset, get_hmmt_feb26_test_dataset, get_hmmt_nov25_test_dataset, get_beyond_aime_test_dataset, get_imo_answerbench_test_dataset, get_olympiadbench_test_dataset
 from math_verify.errors import TimeoutException
 from tuning.evaluation.math_scoring import is_correct as math_is_correct
 
@@ -437,6 +437,42 @@ class HMMTFeb25EvalStrategy(MATH500EvalStrategy):
 
     def load_test_dataset(self, num_prompts=None):
         return get_hmmt_feb25_test_dataset(num_prompts=num_prompts)
+
+
+class HMMTFeb26EvalStrategy(MATH500EvalStrategy):
+    """HMMT February 2026, 33 competition problems."""
+
+    benchmark = "hmmt_feb26"
+
+    def load_test_dataset(self, num_prompts=None):
+        return get_hmmt_feb26_test_dataset(num_prompts=num_prompts)
+
+
+class HMMTNov25EvalStrategy(MATH500EvalStrategy):
+    """HMMT November 2025, 30 competition problems."""
+
+    benchmark = "hmmt_nov25"
+
+    def load_test_dataset(self, num_prompts=None):
+        return get_hmmt_nov25_test_dataset(num_prompts=num_prompts)
+
+
+class BeyondAIMEEvalStrategy(MATH500EvalStrategy):
+    """BeyondAIME, 100 integer-answer problems harder than AIME."""
+
+    benchmark = "beyond_aime"
+
+    def load_test_dataset(self, num_prompts=None):
+        return get_beyond_aime_test_dataset(num_prompts=num_prompts)
+
+
+class IMOAnswerBenchEvalStrategy(MATH500EvalStrategy):
+    """IMO-AnswerBench, 400 olympiad problems with short reference answers."""
+
+    benchmark = "imo_answerbench"
+
+    def load_test_dataset(self, num_prompts=None):
+        return get_imo_answerbench_test_dataset(num_prompts=num_prompts)
 
 
 class OlympiadBenchEvalStrategy(MATH500EvalStrategy):

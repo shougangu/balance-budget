@@ -384,3 +384,31 @@ def get_hmmt_feb25_test_dataset(num_prompts=None):
     from datasets import load_dataset
     hmmt = load_dataset("MathArena/hmmt_feb_2025", split="train")
     return _boxed_math_dataset(hmmt["problem"], hmmt["answer"], num_prompts)
+
+
+def get_hmmt_feb26_test_dataset(num_prompts=None):
+    """Load HMMT February 2026 (33 problems, MathArena/hmmt_feb_2026)."""
+    from datasets import load_dataset
+    hmmt = load_dataset("MathArena/hmmt_feb_2026", split="train")
+    return _boxed_math_dataset(hmmt["problem"], hmmt["answer"], num_prompts)
+
+
+def get_hmmt_nov25_test_dataset(num_prompts=None):
+    """Load HMMT November 2025 (30 problems, MathArena/hmmt_nov_2025)."""
+    from datasets import load_dataset
+    hmmt = load_dataset("MathArena/hmmt_nov_2025", split="train")
+    return _boxed_math_dataset(hmmt["problem"], hmmt["answer"], num_prompts)
+
+
+def get_beyond_aime_test_dataset(num_prompts=None):
+    """Load BeyondAIME (100 integer-answer problems above AIME difficulty, ByteDance-Seed/BeyondAIME)."""
+    from datasets import load_dataset
+    beyond = load_dataset("ByteDance-Seed/BeyondAIME", split="test")
+    return _boxed_math_dataset(beyond["problem"], beyond["answer"], num_prompts)
+
+
+def get_imo_answerbench_test_dataset(num_prompts=None):
+    """Load IMO-AnswerBench (400 olympiad problems with short answers, Hwilner/imo-answerbench)."""
+    from datasets import load_dataset
+    imo = load_dataset("Hwilner/imo-answerbench", split="train")
+    return _boxed_math_dataset(imo["Problem"], imo["Short Answer"], num_prompts)

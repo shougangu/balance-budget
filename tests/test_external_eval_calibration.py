@@ -34,12 +34,18 @@ def test_build_strategy_hard_benchmarks():
         assert cal.build_strategy(benchmark, 1, [1], 2, strict={}).id == benchmark
 
 
+def test_unsaturated_benchmarks_are_math_benchmarks_with_strategies():
+    for benchmark in ("hmmt_feb26", "hmmt_nov25", "beyond_aime", "imo_answerbench"):
+        assert benchmark in cal.MATH_BENCHMARKS
+        assert cal.build_strategy(benchmark, 1, [1], 2, strict={}).id == benchmark
+
+
 def test_thirty_problem_sets_take_the_aime_sample_count():
     args = cal.parse_args([
         "--model", "m", "--model-family", "qwen3-8B",
         "--n-samples", "4", "--aime-n-samples", "32", "--out", "o.json",
     ])
-    for benchmark in ("aime24", "aime25", "aime26", "hmmt_feb25"):
+    for benchmark in ("aime24", "aime25", "aime26", "hmmt_feb25", "hmmt_feb26", "hmmt_nov25"):
         assert cal.benchmark_n_samples(benchmark, args) == 32
     assert cal.benchmark_n_samples("math500", args) == 4
     # 581 problems: the shared sample count already gives a usable SE.
