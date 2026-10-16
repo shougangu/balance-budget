@@ -13,5 +13,7 @@ cd "$SLURM_SUBMIT_DIR"
 export PYTHONUNBUFFERED=1
 export PYTHONPATH="${SLURM_SUBMIT_DIR}:${PYTHONPATH:-}"
 export VLLM_CACHE_ROOT="${SLURM_TMPDIR:-/tmp}/vllm-cache-${SLURM_JOB_ID}"
+source "$SLURM_SUBMIT_DIR/tuning/slurm/expose_host_nvml.sh"
+expose_host_nvml
 
 .venv/bin/python scripts/offline_checkpoint_eval.py "$@"

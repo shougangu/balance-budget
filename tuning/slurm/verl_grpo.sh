@@ -27,6 +27,8 @@ unset ROCR_VISIBLE_DEVICES
 # pyarrow from arrow (see tuning/verl/SETUP.md). The arrow version is pinned to
 # the one the venv's pyarrow placeholder dist was registered against.
 module load gcc arrow/19.0.1 opencv
+source "$SLURM_SUBMIT_DIR/tuning/slurm/expose_host_nvml.sh"
+expose_host_nvml
 
 # The verl venv lives beside the repo clone on every cluster.
 VERL_VENV="${VERL_VENV:-$(dirname "$SLURM_SUBMIT_DIR")/venvs/verl-0.9.0}"
