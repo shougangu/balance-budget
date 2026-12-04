@@ -91,8 +91,19 @@ pytest tests/
 ```
 
 ## Reference
+[Workshop Paper](https://openreview.net/forum?id=8syVwq2Tko)
+```bibtex
+@inproceedings{
+  gu2026posttraining,
+  title={Post-training Trade-offs Under Limited Compute Budgets},
+  author={Shougan Gu and Michael Ogezi and Freda Shi},
+  booktitle={NeurIPS 2026 Workshop: Transitioning from Pre-Training to Post-Training},
+  year={2026},
+  url={https://openreview.net/forum?id=8syVwq2Tko}
+}
+```
 
-Original paper:
+Original repo paper: 
 
 ```bibtex
 @misc{raghavendra2025balancingbudgetunderstandingtradeoffs,
@@ -105,6 +116,3 @@ Original paper:
       url={https://arxiv.org/abs/2502.11284},
 }
 ```
-
-A follow-up paper on optimal SFT training for downstream RL (DPO / GRPO)
-under data and compute constraints is in preparation — citation forthcoming.
