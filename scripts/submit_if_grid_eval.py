@@ -21,6 +21,7 @@ Usage:
 """
 
 import argparse
+import getpass
 import subprocess
 
 SBATCH_SCRIPT = "tuning/slurm/if_grid_eval.sh"

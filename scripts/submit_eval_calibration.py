@@ -31,6 +31,7 @@ Usage:
 """
 
 import argparse
+import getpass
 import subprocess
 
 SBATCH_SCRIPT = "tuning/slurm/eval_calibration.sh"

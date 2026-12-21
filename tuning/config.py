@@ -44,7 +44,7 @@ HF_MODEL_MAP = {
     "qwen3-8B": "Qwen/Qwen3-8B-Base",
     "qwen3-14B": "Qwen/Qwen3-14B-Base",
     # Local repaired copy: upstream unsloth/gemma-3-1b-pt ships model.safetensors.index.json referencing shards that don't exist
-    "gemma3-1B": os.path.expanduser("~/work/persistent_cache/local_models/gemma-3-1b-pt",
+    "gemma3-1B": os.path.expanduser("~/work/persistent_cache/local_models/gemma-3-1b-pt"),
     "gemma3-4B": "unsloth/gemma-3-4b-pt",
     "gemma3-12B": "unsloth/gemma-3-12b-pt",
 }
