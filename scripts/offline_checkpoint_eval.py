@@ -134,9 +134,11 @@ def sample_rows(generations_path: str, tokenizer, cap: int) -> list[list]:
     return rows
 
 
-def eval_outputs_artifact(wandb, args, prefix: str, total_minutes: float):
+def eval_outputs_artifact(wandb, args, prefix: str, total_minutes: float, tokenizer_dir: str | None = None):
     """The report, every benchmark's generations and a per-sample table as one
-    artifact, or None when there is no report on disk to go with the scores."""
+    artifact, or None when there is no report on disk to go with the scores.
+    tokenizer_dir holds the tokenizer.json that measures response lengths, when the
+    checkpoint itself is not on this machine."""
     if not os.path.exists(args.out):
         return None
     from tokenizers import Tokenizer
@@ -148,7 +150,7 @@ def eval_outputs_artifact(wandb, args, prefix: str, total_minutes: float):
                   "prefix": prefix, "temperature": args.temperature},
     )
     artifact.add_file(args.out, name=f"reports/{os.path.basename(args.out)}")
-    tokenizer = Tokenizer.from_file(os.path.join(args.checkpoint, "tokenizer.json"))
+    tokenizer = Tokenizer.from_file(os.path.join(tokenizer_dir or args.checkpoint, "tokenizer.json"))
     columns = ["problem", "sample", "correct", "response_tokens", "hit_cap", "prompt_head"]
     for path in sorted(glob.glob(f"{os.path.splitext(args.out)[0]}.*.generations.jsonl")):
         benchmark = os.path.basename(path).split(".")[-3]

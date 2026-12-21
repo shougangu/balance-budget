@@ -531,6 +531,26 @@ def test_eval_outputs_travel_with_the_scores_as_one_artifact(tmp_path):
     }
 
 
+def test_eval_outputs_of_a_checkpoint_on_another_cluster_take_the_tokenizer_from_elsewhere(tmp_path):
+    """Reports copied home from the cluster that holds the checkpoint still go up under that
+    checkpoint's name; the tokenizer that measures response lengths comes from a local copy."""
+    import wandb
+    copied = tmp_path / "reports" / "llama3-8B_rl-7737m_step-111_abc"
+    _write_eval_outputs(copied)
+    tokenizer_dir = tmp_path / "tokenizer"
+    tokenizer_dir.mkdir()
+    (copied / "tokenizer.json").rename(tokenizer_dir / "tokenizer.json")
+    args = oce.parse_args([
+        "--checkpoint", "/elsewhere/llama3-8B_rl-7737m_step-111_abc", "--out", str(copied / "offline_eval_T1.json"),
+        "--model-family", "llama3-8B", "--wandb-project", "longcot", "--temperature", "1.0",
+    ])
+    artifact = oce.eval_outputs_artifact(wandb, args, "evalT1", total_minutes=7737.9,
+                                         tokenizer_dir=str(tokenizer_dir))
+    assert artifact.name.startswith("evals-llama3-8B_rl-7737m_step-111_abc-evalT1")
+    assert artifact.metadata["checkpoint"] == "/elsewhere/llama3-8B_rl-7737m_step-111_abc"
+    assert "samples_math500.table.json" in artifact.manifest.entries
+
+
 def test_eval_without_a_report_on_disk_uploads_nothing(tmp_path):
     import wandb
     args = oce.parse_args([
